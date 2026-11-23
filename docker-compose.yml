@@ -1,0 +1,15 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: scout-db
+    environment:
+      POSTGRES_USER: opps
+      POSTGRES_PASSWORD: opps
+      POSTGRES_DB: opps
+    ports:
+      - "5432:5432"
+    volumes:
+      - scout_pgdata:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+volumes:
+  scout_pgdata:
