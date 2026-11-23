@@ -1,6 +1,9 @@
 import asyncio
+from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -11,6 +14,8 @@ from .models import CrawlLog, CrawlRun, Page
 from .service import create_run, execute_run
 
 app = FastAPI(title="Opportunity Scout", version="0.1.0")
+_STATIC = Path(__file__).resolve().parents[2] / "frontend"
+app.mount("/static", StaticFiles(directory=_STATIC / "static"), name="static")
 _sf = None
 
 
@@ -26,6 +31,24 @@ class CrawlRequest(BaseModel):
     max_pages: int | None = None
     max_depth: int | None = None
     max_seconds: int | None = None
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(_STATIC / "index.html")
+
+
+@app.get("/crawls")
+def list_crawls(limit: int = Query(20, ge=1, le=100)):
+    with sf()() as db:
+        runs = db.execute(select(CrawlRun).order_by(CrawlRun.id.desc()).limit(limit)).scalars().all()
+        result = []
+        for run in runs:
+            result.append({"id": run.id, "seed_url": run.seed_url, "status": run.status,
+                           "stop_reason": run.stop_reason, "started_at": run.started_at,
+                           "finished_at": run.finished_at,
+                           "stats": compute_stats(db, run.site_id, run.id)})
+        return result
 
 
 @app.post("/crawls", status_code=202)
