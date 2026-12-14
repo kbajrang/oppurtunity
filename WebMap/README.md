@@ -1,0 +1,121 @@
+# WebMap
+
+WebMap is a local-first website discovery and content research workspace. Phase 1 established the responsive dashboard. Phase 2 added crawl configuration. Phase 3 added a real Scrapy crawler and SQLite resource index. Phase 4 extracts structured HTML content. Phase 5 extracts supported linked files. Phase 6 adds deterministic evidence-backed opportunity discovery. Phase 7 adds interactive, source-traceable website maps.
+
+## Run locally
+
+Requirements: Node.js/npm and Python 3.9+.
+
+Terminal 1 — backend:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+python -m playwright install chromium
+# Optional, required only to OCR scanned PDF pages:
+brew install tesseract
+uvicorn backend.app.main:app --reload --port 8000
+```
+
+Terminal 2 — frontend:
+
+```sh
+npm install
+npm run dev
+```
+
+The Vite server proxies `/api` to `127.0.0.1:8000`. API docs are available at `http://127.0.0.1:8000/docs`.
+
+## Phase 4 extraction
+
+Successful HTML pages are parsed deterministically. The engine stores metadata, heading ancestry, text blocks, lists, tables with row/cell relationships and links, details/ARIA accordions, tabs/panels, nested navigation, select options, contacts, dates, public addresses, highlighted text, and embedded iframe references. Each content item carries its source page, section, extraction method/time, DOM id/selector when available, and an original link or real source fragment when available.
+
+Playwright runs only on pages whose static markup indicates an app shell with little text or empty interactive panels. It expands semantic `details`, selects ARIA tabs, and opens safe disclosure controls within configured limits. It does not submit forms. Failed browser rendering is logged and the static extraction is retained.
+
+Open **Content Explorer** from a crawl workspace to browse pages, headings, tables, accordions, tabs, and extracted text. Search matches across headings, paragraphs, lists, table text, and interactive content use SQLite FTS5 and retain source references.
+
+Document downloads are bounded by each crawl's maximum file size and stored in a managed local folder using content hashes. PDF, XLSX, XLS, CSV, DOCX, PPTX, TXT, and HTML files are processed deterministically. Legacy DOC/PPT and macro-enabled formats are reported as unsupported and never executed. PDF pages, paragraphs, spreadsheet rows/sheets, and presentation slides keep their original locations. OCR runs only on image-only PDF pages when enabled. `pytesseract` also requires the Tesseract executable and English data installed separately; Telugu and Hindi language data can be configured when available.
+
+Open **Documents Explorer** from the crawl workspace or sidebar to review files and search their extracted contents across the selected crawl. Search filters include file format, and results retain document URL and page, sheet/row, or slide location.
+
+## API
+
+Crawler endpoints: `/api/crawls`, `/api/crawls/{id}`, `/pause`, `/resume`, `/cancel`, `/pages`, `/documents`, and `/api/health`.
+
+Document endpoints include `/api/documents/{id}`, `/content`, `/pages`, `/tables`, `/download`, plus `/api/crawls/{id}/document-extraction-status` and `/api/crawls/{id}/documents/search?q=terms&file_type=pdf`.
+
+Content endpoints:
+
+- `GET /api/crawls/{id}/content`
+- `GET /api/crawls/{id}/content/{content_id}`
+- `GET /api/crawls/{id}/tables`
+- `GET /api/crawls/{id}/sections`
+- `GET /api/crawls/{id}/extraction-status`
+- `GET /api/crawls/{id}/page/{page_id}/content`
+- `GET /api/crawls/{id}/search?q=terms`
+
+SQLite defaults to `backend/webmap.sqlite3` (override with `WEBMAP_DB_PATH`). Schema, crawler behavior, safety limits, and API details are in [backend/README.md](backend/README.md).
+
+## Tests
+
+```sh
+npm run build
+.venv/bin/python -m unittest discover -s backend/tests -v
+```
+
+Controlled fixtures cover crawler resources, robots/sitemaps, valid PDF/XLSX download and extraction, duplicates and corrupt files, real Tesseract OCR page/confidence persistence, DOCX, PPTX, source relationships, SQLite/FTS search, and JavaScript-rendered tabs/accordions. Install Tesseract for the OCR fixture and real scans. The crawler fixture test opens a localhost listener. Playwright tests require Chromium from `python -m playwright install chromium`.
+
+## Phase boundary
+
+The crawler discovers resources and Phases 4–5 extract HTML and supported document content. PDF tables rely on PyMuPDF's deterministic table finder and may miss borderless or visually irregular layouts. Legacy binary DOC/PPT and macro-enabled Office files remain unsupported. Scanned-page OCR depends on a separately installed Tesseract executable and language data. No AI or external AI API is used.
+
+## Phase 6 — Opportunity discovery
+
+Discover Opportunities runs as a separate, rerunnable processing stage over the stored Phase 4 HTML content and Phase 5 document content. It does not recrawl the website. The engine groups extracted records by page section, PDF page/document heading, slide, or spreadsheet sheet and row. It uses local JSON keyword/rule registries, normalized phrase matches, contextual application language, eligibility/amount/deadline cues, and deterministic confidence/completeness scoring. It uses no AI, language models, embeddings, or paid services.
+
+Detected items retain exact evidence, matched terms, rule IDs, section headings, content IDs, source webpage/document URLs, and page/sheet/row/slide locations. Duplicate title/category/programme matches within a crawl share one opportunity while retaining source and evidence records. Historical records are kept distinct from current ones. A future deadline alone never sets Open; explicit current invitation/status wording is required. Range amounts retain both endpoints when parsed. Search uses SQLite FTS5; filters use normal SQL over stored fields.
+
+`GET /api/crawls` supplies the real crawl list for the opportunity workspace. Run discovery with `POST /api/crawls/{crawl_id}/discover-opportunities` and optional `{"force_reprocess": true}`. Poll `GET /api/crawls/{crawl_id}/opportunity-discovery-status`. Browse results at `GET /api/crawls/{crawl_id}/opportunities`; use `GET /api/opportunities/search?q=...` for FTS5 search. Additional APIs provide opportunity detail, evidence, sources, categories and real statistics:
+
+- `GET /api/opportunities/{opportunity_id}`
+- `GET /api/opportunities/{opportunity_id}/evidence`
+- `GET /api/opportunities/{opportunity_id}/sources`
+- `GET /api/opportunities/categories`
+- `GET /api/opportunities/statistics`
+
+Result listing and search support category, organisation, status, deadline range, normalized funding range, source website, geographic coverage and document type filters, with pagination and sorting.
+
+The database adds `opportunities`, `opportunity_sources`, `opportunity_evidence`, `opportunity_categories`, `opportunity_rules`, `opportunity_extraction_runs`, `opportunity_status_history`, `opportunity_discovery_inputs`, and an `opportunity_search` FTS5 index. Prior extracted content is unchanged. Keyword and scoring configuration lives in `backend/app/discovery/keyword_registry.json` and `rule_registry.json`.
+
+Scoring is a transparent weighted match strength from 0–100, not a probability. Amount parsing recognizes common INR/foreign currency forms and lakh/crore/million units; ambiguous number-only amounts are ignored. Dates are extracted only when tied to deadline/start cues, so publication dates are not used as deadlines. A phrase-based classifier can miss unusual wording or produce candidates that need human review; status remains Unknown/Needs verification when current availability is not established. Historical labeling relies on explicit archive/past-period language. Entity matching and duplicate grouping are deterministic and may require review for similarly named programmes. Search and results only reflect successfully extracted source records; they do not guarantee website completeness.
+
+Focused discovery tests use controlled HTML, stored PDF-page fixtures, and an extracted spreadsheet row to verify funding, CSR, government subsidy, fellowship and training cases; false-positive suppression; date/amount parsing; historical, upcoming, closed and unknown status; FTS search; reruns; duplicate source retention; evidence traceability; and API filtering. Run all checks with:
+
+```sh
+.venv/bin/python -m unittest discover -s backend/tests -v
+npm run build
+```
+
+The opportunity discovery engine remains in Phase 6; Phase 7 adds only the graph view of those stored records.
+
+## Phase 7 — Interactive Website Intelligence Map
+
+Website Maps builds a graph from records already saved for one crawl: the crawl root and page hierarchy, extracted headings/interactive sections/tables/navigation, linked documents, PDF pages, workbook sheets, presentation slides, opportunities, organisations with stored provider evidence, and exact evidence records. Nodes refer to the original page, document, or content IDs; graph tables do not copy full page or document contents. An edge is created only from an existing parent URL, extracted href, document source page, stored opportunity source, or evidence foreign key. Each edge retains its source record ID, relationship method, source URL, and a plain-language explanation. No AI or speculative keyword-based links are used.
+
+The SQLite schema adds `graph_generation_runs`, `graph_nodes`, `graph_edges`, and the `graph_node_search` FTS5 index. Node types are website, page, navigation, section, heading, table, document, PDF page, Excel sheet, presentation slide, opportunity, organisation, evidence, and external reference. Relationships include PARENT_OF, CONTAINS, LINKS_TO, ANNOUNCES, HAS_EVIDENCE, EXTRACTED_FROM, and PROVIDED_BY. A graph rebuild uses stable node IDs and replaces only the map snapshot; crawl, extraction, document, and opportunity history remains unchanged. Failed rebuild transactions preserve the previous graph.
+
+Open **Website maps** from the sidebar to choose a real stored crawl. Build or rebuild its map, then use Hierarchy, Relationships, or Opportunities views. The graph starts with a bounded slice; node neighborhood requests lazily fetch connected records. SQLite FTS5 search, node/edge filters, fit/zoom/reset controls, a collapsible hierarchy, a details panel, original URLs, and links into Content Explorer, Documents Explorer, and Discover Opportunities are provided.
+
+Graph endpoints:
+
+- `POST /api/crawls/{crawl_id}/graph/rebuild`
+- `GET /api/crawls/{crawl_id}/graph/status`
+- `GET /api/crawls/{crawl_id}/graph?view=hierarchy|relationships|opportunities&limit=150`
+- `GET /api/crawls/{crawl_id}/graph/nodes?q=terms&node_type=page&parent_id=...&limit=100&offset=0`
+- `GET /api/crawls/{crawl_id}/graph/edges?edge_type=CONTAINS&node_id=...&limit=300&offset=0`
+- `GET /api/crawls/{crawl_id}/graph/node/{node_id}`
+- `GET /api/crawls/{crawl_id}/graph/neighborhood/{node_id}?depth=1&limit=200`
+- `GET /api/crawls/{crawl_id}/graph/statistics`
+
+Graph generation and search are covered by `backend/tests/test_graph.py`; the production UI is checked with `npm run build`. Current limits: the graph is per crawl (cross-website links are not generated); source items without a stored relational reference are not connected; initial slices and neighborhoods are capped; PDF tables and page/source extraction remain subject to existing Phase 5 limitations. The three modes use the same persisted graph and differ in their initial view. Phase 8 has not started.

@@ -1,0 +1,49 @@
+import { lazy, Suspense, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, CircleHelp, Clock3, FileText, Filter, Globe2, HeartHandshake, Layers3, Link2, MoreHorizontal, Settings2, Sparkles, Sprout, Table2, X } from 'lucide-react'
+import Sidebar from './components/Sidebar'
+import Topbar from './components/Topbar'
+import StatCard from './components/StatCard'
+import { categories, explorations } from './data/dashboard'
+import ExplorationWorkspace from './features/exploration/ExplorationWorkspace'
+import { defaultExplorationConfig } from './features/exploration/types'
+import { validateWebsiteUrl } from './features/exploration/url'
+import ContentExplorer from './features/exploration/ContentExplorer'
+import DocumentsExplorer from './features/exploration/DocumentsExplorer'
+import OpportunityExplorer from './features/exploration/OpportunityExplorer'
+const WebsiteMaps = lazy(() => import('./features/WebsiteMaps'))
+
+function App() {
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const location = useLocation()
+  const title = useMemo(() => location.pathname.startsWith('/opportunities') ? 'Discover opportunities' : location.pathname.startsWith('/maps') ? 'Website maps' : ({ '/': 'Overview', '/explore': 'Explore website', '/maps': 'Website maps', '/opportunities': 'Discover opportunities', '/documents': 'Extracted documents', '/search': 'Search everything', '/settings': 'Settings' }[location.pathname] ?? 'Overview'), [location.pathname])
+  return <div className="app-shell"><Sidebar /><div className={`mobile-overlay${mobileOpen ? ' visible' : ''}`} onClick={() => setMobileOpen(false)} /><div className={`mobile-sidebar${mobileOpen ? ' open' : ''}`}><button className="mobile-close icon-button" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><X size={19} /></button><Sidebar /></div><main className="main-shell"><Topbar onMenu={() => setMobileOpen(true)} /><div className="page-wrap"><Routes><Route path="/" element={<Dashboard />} /><Route path="/explore" element={<ExplorationWorkspace />} /><Route path="/content/:crawlId" element={<ContentExplorer />} /><Route path="/documents" element={<DocumentsExplorer />} /><Route path="/documents/:crawlId" element={<DocumentsExplorer />} /><Route path="/opportunities" element={<OpportunityExplorer />} /><Route path="/opportunities/:crawlId" element={<OpportunityExplorer />} /><Route path="/maps" element={<Suspense fallback={<div className="map-empty">Loading website maps…</div>}><WebsiteMaps /></Suspense>} /><Route path="/maps/:crawlId" element={<Suspense fallback={<div className="map-empty">Loading website map…</div>}><WebsiteMaps /></Suspense>} /><Route path="*" element={<ComingSoon title={title} />} /></Routes><footer className="page-footer"><span>Made for the curious.</span><span>WebMap <i>·</i> Your research workspace</span></footer></div></main></div>
+}
+
+function Dashboard() {
+  const [url, setUrl] = useState('')
+  const [notice, setNotice] = useState('')
+  const navigate = useNavigate()
+  const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date())
+  function handleExplore(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const value = url.trim()
+    if (!value) { setNotice('Enter a website address to get started.'); return }
+    const result = validateWebsiteUrl(value)
+    if (!result.ok) { setNotice(result.error); return }
+    navigate('/explore', { state: { url: result.url, config: defaultExplorationConfig } })
+  }
+  function trySample() { setUrl('https://www.un.org'); setNotice('Sample address added. Choose Explore website to continue.') }
+  return <div className="dashboard">
+    <section className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot" /> YOUR RESEARCH WORKSPACE</div><h1>Good morning, Sam <span className="wave">✳</span></h1><p className="welcome-copy">A clearer view of the information hiding in plain sight.</p></div><div className="welcome-date"><Clock3 size={14} /> {today}</div></section>
+    <section className="hero-card"><div className="hero-content"><div className="hero-label"><span className="hero-label-icon"><Sparkles size={13} /></span> GO A LITTLE DEEPER</div><h2>Every website has<br /><span>more to reveal.</span></h2><p>Map the pages, documents, and details that make a website worth exploring.</p><form className="url-form" onSubmit={handleExplore}><Globe2 size={18} className="url-icon" /><input aria-label="Website URL" value={url} onChange={(e) => { setUrl(e.target.value); setNotice('') }} placeholder="Enter a website URL (https://example.org)" /><button type="submit">Explore website <ArrowRight size={16} /></button></form><div className="hero-under"><span><span className="local-dot" /> Private by design · Runs on your terms</span><button type="button" onClick={trySample}><Sparkles size={13} /> Try a sample website</button></div>{notice && <div className="form-notice" role="status"><CircleHelp size={14} />{notice}</div>}</div><div className="hero-art" aria-hidden="true"><div className="orbit orbit-one" /><div className="orbit orbit-two" /><div className="orbit orbit-three" /><div className="orbit-center"><Globe2 size={32} strokeWidth={1.4} /></div><span className="orbit-node node-one"><FileText size={15} /></span><span className="orbit-node node-two"><Link2 size={14} /></span><span className="orbit-node node-three"><Table2 size={14} /></span><span className="orbit-node node-four"><Sprout size={14} /></span><span className="orbit-node node-five"><Layers3 size={14} /></span><span className="orbit-spark spark-one">✳</span><span className="orbit-spark spark-two">✳</span></div><div className="hero-bottom"><span><span className="bottom-pip" /> A map of the web, made for you</span><span>EXPLORE WITH CURIOSITY <ArrowDown size={12} /></span></div></section>
+    <section className="stats-grid" aria-label="Workspace statistics"><StatCard label="Websites explored" value="0" note="Start with a website" icon={Globe2} tone="#56806a" tint="#eaf2ec" /><StatCard label="Pages discovered" value="0" note="Nothing explored yet" icon={Layers3} tone="#7188a4" tint="#edf1f6" /><StatCard label="Documents found" value="0" note="Appears after exploration" icon={FileText} tone="#a78157" tint="#f6f0e8" /><StatCard label="Opportunities" value="0" note="Appears after exploration" icon={HeartHandshake} tone="#99768e" tint="#f4eef3" /></section>
+    <section className="discovery-section"><div className="section-heading"><div><span className="section-kicker">A PLACE TO BEGIN</span><h2>What are you curious about?</h2><p>Pick a corner of the web to start exploring.</p></div><button className="text-link" onClick={() => navigate('/explore')}>Explore all <ArrowRight size={14} /></button></div><div className="category-grid">{categories.map(({ name, description, icon: Icon, tone, tint }, i) => <button key={name} className="category-card" onClick={() => { setUrl(''); navigate('/explore', { state: { category: name } }) }}><span className="category-icon" style={{ color: tone, background: tint }}><Icon size={18} strokeWidth={1.8} /></span><span className="category-copy"><strong>{name}</strong><small>{description}</small></span><span className="category-arrow"><ArrowUpRight size={15} /></span><span className={`category-index index-${i + 1}`}>0{i + 1}</span></button>)}</div></section>
+    <section className="recent-section"><div className="recent-heading"><div><span className="section-kicker">BACK TO YOUR RESEARCH</span><h2>Recent explorations <span className="sample-tag">SAMPLE DATA</span></h2></div><div className="table-actions"><button className="table-filter"><Filter size={14} /> Filter <ChevronDown size={13} /></button><button className="icon-button more-button" aria-label="More exploration options"><MoreHorizontal size={19} /></button></div></div><div className="exploration-table"><div className="table-header"><span>WEBSITE</span><span>PAGES</span><span>CONTENT ITEMS</span><span>LAST EXPLORED</span><span>STATUS</span><span /></div>{explorations.map((item) => <div className="exploration-row" key={item.url}><div className="website-cell"><span className="website-avatar" style={{ '--avatar': item.accent } as CSSProperties}>{item.initials}</span><span className="website-info"><strong>{item.name}</strong><small>{item.url}</small></span></div><span className="table-number">{item.pages}</span><span className="table-number"><span className="item-icon"><FileText size={13} /></span>{item.items}</span><span className="table-date"><Clock3 size={13} />{item.date}</span><span className={`status-pill ${item.status === 'Complete' ? 'status-complete' : 'status-progress'}`}><i />{item.status}</span><button className="open-map-button" onClick={() => navigate('/maps')}>Open map <ArrowUpRight size={13} /></button></div>)}</div><p className="sample-note"><CircleHelp size={13} /> These illustrative examples aren’t connected to actual website crawls.</p><button className="view-all" onClick={() => navigate('/maps')}>View all explorations <ArrowRight size={14} /></button></section>
+  </div>
+}
+
+function ComingSoon({ title }: { title: string }) {
+  return <section className="placeholder-page"><span className="placeholder-icon"><Settings2 size={20} /></span><span className="section-kicker">YOUR WORKSPACE</span><h1>{title}</h1><p>This section is part of the WebMap roadmap. Phase 1 focuses on the dashboard and design foundation.</p><div className="phase-note"><Check size={15} /><span>Dashboard foundation</span><span className="phase-status">IN PROGRESS</span></div><button className="text-link" onClick={() => window.history.back()}>Go back <ArrowRight size={14} /></button></section>
+}
+export default App
