@@ -6,3 +6,10 @@ __pycache__/
 backend/*.sqlite3
 backend/document_storage/
 .playwright-mcp/
+
+# macOS
+.DS_Store
+
+# SQLite temporary files
+*.sqlite3-shm
+*.sqlite3-wal
