@@ -1,0 +1,67 @@
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from threading import RLock
+from backend.app.database.store import Store, timestamp
+
+class CrawlScheduler:
+    def __init__(self,store:Store):
+        self.store=store;self.lock=RLock();self.processes={}
+        # Preserve and suspend worker processes if the API is restarted.
+        with self.store.connect() as db:
+            rows=db.execute('SELECT id,worker_pid FROM crawls WHERE status="running"').fetchall()
+            for row in rows:
+                pid=row['worker_pid']
+                if pid:
+                    try:os.kill(pid,signal.SIGSTOP)
+                    except OSError:pid=None
+                db.execute('UPDATE crawls SET status="paused",worker_pid=?,updated_at=? WHERE id=?',(pid,timestamp(),row['id']))
+    def start(self,crawl_id):
+        with self.lock:
+            process=self.processes.get(crawl_id)
+            if process and process.poll() is None:return
+            with self.store.connect() as db:db.execute('UPDATE crawls SET status="running",updated_at=? WHERE id=?',(timestamp(),crawl_id))
+            root=Path(__file__).resolve().parents[3]
+            process=subprocess.Popen([sys.executable,'-m','backend.app.crawler.worker',crawl_id,self.store.path],cwd=root,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+            self.processes[crawl_id]=process
+            with self.store.connect() as db:db.execute('UPDATE crawls SET worker_pid=?,status="running",updated_at=? WHERE id=?',(process.pid,timestamp(),crawl_id))
+    def pause(self,crawl_id):
+        with self.lock:
+            proc=self.processes.get(crawl_id)
+            if proc and proc.poll() is None:os.kill(proc.pid,signal.SIGSTOP)
+            else:
+                crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
+                if pid:
+                    try:os.kill(pid,signal.SIGSTOP)
+                    except OSError:pass
+            with self.store.connect() as db:db.execute('UPDATE crawls SET status="paused",updated_at=? WHERE id=?',(timestamp(),crawl_id));self.store.activity(db,crawl_id,'info','Crawl paused by user.')
+    def resume(self,crawl_id):
+        with self.lock:
+            proc=self.processes.get(crawl_id)
+            if proc and proc.poll() is None:
+                os.kill(proc.pid,signal.SIGCONT)
+                with self.store.connect() as db:db.execute('UPDATE crawls SET status="running",updated_at=? WHERE id=?',(timestamp(),crawl_id))
+            else:
+                crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
+                resumed=False
+                if pid:
+                    try:os.kill(pid,signal.SIGCONT);resumed=True
+                    except OSError:resumed=False
+                if resumed:
+                    with self.store.connect() as db:db.execute('UPDATE crawls SET status="running",updated_at=? WHERE id=?',(timestamp(),crawl_id))
+                else:self.start(crawl_id)
+    def cancel(self,crawl_id):
+        with self.lock:
+            proc=self.processes.get(crawl_id)
+            if proc and proc.poll() is None:
+                try:os.killpg(os.getpgid(proc.pid),signal.SIGCONT)
+                except OSError:pass
+                proc.terminate()
+            else:
+                crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
+                if pid:
+                    try:os.kill(pid,signal.SIGCONT);os.kill(pid,signal.SIGTERM)
+                    except OSError:pass
+            with self.store.connect() as db:db.execute('UPDATE crawls SET status="cancelled",stage="cancelled",updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',(timestamp(),timestamp(),crawl_id));self.store.activity(db,crawl_id,'info','Crawl cancelled by user.')

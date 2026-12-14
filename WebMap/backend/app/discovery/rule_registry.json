@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "minimum_score": 32,
+  "minimum_intent_hits": 1,
+  "weights": {
+    "category_phrase": 18,
+    "opportunity_intent": 24,
+    "application_instruction": 12,
+    "eligibility": 10,
+    "funding_amount": 9,
+    "deadline": 9,
+    "application_url": 7,
+    "official_source": 6,
+    "programme_description": 5
+  },
+  "completeness_weights": {
+    "organisation": 10,
+    "description": 15,
+    "funding": 15,
+    "eligibility": 15,
+    "geography": 10,
+    "beneficiaries": 10,
+    "application_process": 10,
+    "deadline": 10,
+    "contact": 5
+  },
+  "rules": [
+    {
+      "id": "R-INTENT-CALL",
+      "description": "A formal call or tender phrase indicates an invitation to apply or submit."
+    },
+    {
+      "id": "R-INTENT-APPLY",
+      "description": "Application instructions or an application invitation indicate an actionable programme."
+    },
+    {
+      "id": "R-CATEGORY-CONTEXT",
+      "description": "A category phrase occurs in the same extracted section as an opportunity intent."
+    },
+    {
+      "id": "R-DETAIL-SUPPORT",
+      "description": "Eligibility, amount, deadline, beneficiary, or submission detail supports the candidate."
+    },
+    {
+      "id": "R-STATUS-DEADLINE",
+      "description": "A deadline is compared with the current system date; a future date alone never proves Open."
+    },
+    {
+      "id": "R-STATUS-EXPLICIT",
+      "description": "Explicit application status language supports Open, Upcoming, Rolling, or Closed."
+    },
+    {
+      "id": "R-HISTORICAL",
+      "description": "Archive or past-period context prevents a historical record from being labelled Open."
+    },
+    {
+      "id": "R-NEGATIVE",
+      "description": "Explicit negative application/funding language suppresses a candidate."
+    },
+    {
+      "id": "R-APPLICATION-LINK",
+      "description": "A labeled application or submission hyperlink is retained as the official destination."
+    }
+  ]
+}
