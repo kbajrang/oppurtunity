@@ -118,4 +118,47 @@ Graph endpoints:
 - `GET /api/crawls/{crawl_id}/graph/neighborhood/{node_id}?depth=1&limit=200`
 - `GET /api/crawls/{crawl_id}/graph/statistics`
 
-Graph generation and search are covered by `backend/tests/test_graph.py`; the production UI is checked with `npm run build`. Current limits: the graph is per crawl (cross-website links are not generated); source items without a stored relational reference are not connected; initial slices and neighborhoods are capped; PDF tables and page/source extraction remain subject to existing Phase 5 limitations. The three modes use the same persisted graph and differ in their initial view. Phase 8 has not started.
+Graph generation and search are covered by `backend/tests/test_graph.py`; the production UI is checked with `npm run build`. Current limits: the graph is per crawl (cross-website links are not generated); source items without a stored relational reference are not connected; initial slices and neighborhoods are capped; PDF tables and page/source extraction remain subject to existing Phase 5 limitations. The three modes use the same persisted graph and differ in their initial view.
+
+## Phase 8 — Research workspace and deployment preparation
+
+Phase 8 adds account registration and sign-in, owner-scoped crawl access when authentication is required, multi-website research projects, unified FTS5 search, cross-website opportunity lists, an organisation directory, opportunity comparison, report exports and a combined graph view. Research projects refer to existing crawl IDs and do not duplicate page, document or opportunity records. Organisation names come from stored opportunity records and are not enriched with unsupported organisation types or locations.
+
+Accounts use salted PBKDF2-HMAC-SHA256 password hashes and signed, HTTP-only session cookies with a 12-hour lifetime. Registration and login are rate-limited per process and client address. Local Docker starts with the admin username `Admin` and password `Admin123`; configure `WEBMAP_ADMIN_USERNAME` and `WEBMAP_ADMIN_PASSWORD` to change them. Production startup requires a unique admin password of at least 12 characters, `WEBMAP_ENV=production`, `WEBMAP_AUTH_REQUIRED=true`, `WEBMAP_AUTH_SECRET` with at least 32 characters, secure cookies and a specific CORS origin list. For a Vercel frontend on a separate origin, set `WEBMAP_COOKIE_SAMESITE=none`, `WEBMAP_COOKIE_SECURE=true`, `WEBMAP_CORS_ORIGINS` to the exact Vercel origin, and `VITE_API_BASE_URL` to the backend origin plus `/api`.
+
+### Phase 8 API
+
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`
+- `GET /api/statistics`
+- `GET /api/research/projects`, `POST /api/research/projects`, `PATCH /api/research/projects/{project_id}`, `DELETE /api/research/projects/{project_id}`
+- `GET /api/research/projects/{project_id}/websites`
+- `POST /api/research/projects/{project_id}/websites` — start a crawl and attach it
+- `POST` and `DELETE /api/research/projects/{project_id}/websites/{crawl_id}` — link or unlink an existing crawl
+- `GET /api/research/search?crawl_ids=...&q=...` — search HTML, document and opportunity FTS indexes
+- `GET /api/research/opportunities?crawl_ids=...` — cross-website opportunity list with deterministic filters and sorting
+- `GET /api/research/organisations?crawl_ids=...` — names and source-linked programmes recorded in discovered opportunities
+- `POST /api/research/opportunities/compare` — compare 2–6 stored opportunity IDs
+- `GET /api/research/graph?crawl_ids=...&view=...` — limited graph records from selected crawls; no speculative cross-site edges
+- `GET /api/research/projects/{project_id}/export?format=pdf|docx` and `GET /api/research/projects/{project_id}/export.csv`
+
+Research exports use stored values only, include source URLs, and label absent opportunity fields as not specified. Unified search filters include website, extracted content type, document type, opportunity category, status, organisation, geographic text and opportunity deadline dates.
+
+`backend/tests/test_phase8.py` covers account registration, admin sign-in, crawl/project isolation, stored HTML FTS results with original source URLs, and PDF/DOCX/CSV export responses.
+
+### Local Docker
+
+From this directory, copy `.env.example` to `.env`, set a private local auth secret if enabling accounts, and run:
+
+```sh
+docker compose up --build
+```
+
+Open `http://localhost:8080`. SQLite and managed documents persist in the `webmap-data` named volume. For a clean local stop, use `docker compose down`; avoid `docker compose down -v` unless you intend to erase the local database and document files.
+
+### Production boundary and remaining work
+
+Docker and Vercel configuration are included, but no public deployment was created or verified. Hosting account authorization, production repository secrets, a production domain, and approval to create paid services were not available. Set the Vercel project root to `WebMap`, build command to `npm run build`, output directory to `dist`, and define `VITE_API_BASE_URL`. Deploy the backend container on a host with persistent storage mounted at `/data`, set the production variables in `.env.example`, and point CORS to the exact frontend origin. Back up `/data/webmap.sqlite3` and `/data/document_storage` together; restore them together to preserve document hashes and references.
+
+Production currently uses persistent SQLite. It is a single-instance deployment configuration, not a managed PostgreSQL implementation. Horizontal scaling, multi-host jobs, object storage, database migration to PostgreSQL, durable queue recovery for graph/discovery tasks, email verification/password reset, and shared rate-limit storage are not implemented. Crawl jobs run as local worker processes and require a persistent host. Historical crawl rows created before accounts have a null owner and are hidden when production auth is enabled. After making a database backup, an operator can assign those records to a chosen existing account with `WEBMAP_DB_PATH=/data/webmap.sqlite3 python -m backend.scripts.claim_legacy_crawls --email account@example.org --confirm-all-unassigned`. Review the target account and database first; this assigns all ownerless crawls to that one account.
+
+The Git worktree already contained user changes when this phase began. Those changes were retained. No commit, push or hosting deployment was made because the repository root is outside the writable project root and remote credentials were not supplied. GitHub Actions configuration must be placed in the parent repository’s `.github/workflows` directory to run; that location was not writable from this workspace.

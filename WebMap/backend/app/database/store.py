@@ -32,7 +32,26 @@ class Store:
               pages_discovered INTEGER NOT NULL DEFAULT 0, documents_discovered INTEGER NOT NULL DEFAULT 0,
               errors_count INTEGER NOT NULL DEFAULT 0, last_error TEXT
               ,extracted_count INTEGER NOT NULL DEFAULT 0,tables_discovered INTEGER NOT NULL DEFAULT 0,
-              interactive_discovered INTEGER NOT NULL DEFAULT 0,embedded_discovered INTEGER NOT NULL DEFAULT 0
+              interactive_discovered INTEGER NOT NULL DEFAULT 0,embedded_discovered INTEGER NOT NULL DEFAULT 0,
+              owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+            );
+            CREATE TABLE IF NOT EXISTS users (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+              password_hash TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS research_projects (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, owner_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              name TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_research_projects_owner ON research_projects(owner_user_id,updated_at);
+            CREATE TABLE IF NOT EXISTS research_project_crawls (
+              project_id INTEGER NOT NULL REFERENCES research_projects(id) ON DELETE CASCADE,
+              crawl_id TEXT NOT NULL REFERENCES crawls(id) ON DELETE CASCADE,
+              added_at TEXT NOT NULL, PRIMARY KEY(project_id,crawl_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_project_crawls_crawl ON research_project_crawls(crawl_id);
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+              version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS pages (
               id INTEGER PRIMARY KEY AUTOINCREMENT, crawl_id TEXT NOT NULL REFERENCES crawls(id) ON DELETE CASCADE,
@@ -217,6 +236,9 @@ class Store:
             if 'funding_amount_max_value' not in opportunity_columns:db.execute('ALTER TABLE opportunities ADD COLUMN funding_amount_max_value REAL')
             if 'funding_amount_range_original' not in opportunity_columns:db.execute('ALTER TABLE opportunities ADD COLUMN funding_amount_range_original TEXT')
             crawl_columns={row['name'] for row in db.execute('PRAGMA table_info(crawls)').fetchall()}
+            if 'owner_user_id' not in crawl_columns:db.execute('ALTER TABLE crawls ADD COLUMN owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_crawls_owner ON crawls(owner_user_id,created_at)')
+            db.execute('INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(8,?)',(timestamp(),))
             if 'worker_pid' not in crawl_columns:db.execute('ALTER TABLE crawls ADD COLUMN worker_pid INTEGER')
             for col in ('extracted_count','tables_discovered','interactive_discovered','embedded_discovered'):
                 if col not in crawl_columns:db.execute(f'ALTER TABLE crawls ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0')
@@ -229,10 +251,10 @@ class Store:
             if 'duplicate_of_id' not in document_columns:db.execute('ALTER TABLE documents ADD COLUMN duplicate_of_id INTEGER REFERENCES documents(id)')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_hash ON documents(crawl_id,sha256) WHERE sha256 IS NOT NULL')
 
-    def create_crawl(self, crawl_id: str, url: str, domain: str, options: dict[str, Any]):
+    def create_crawl(self, crawl_id: str, url: str, domain: str, options: dict[str, Any], owner_user_id=None):
         now = timestamp()
         with self.connect() as db:
-            db.execute('INSERT INTO crawls(id,start_url,domain,options_json,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)', (crawl_id,url,domain,json.dumps(options),'queued',now,now))
+            db.execute('INSERT INTO crawls(id,start_url,domain,options_json,status,created_at,updated_at,owner_user_id) VALUES(?,?,?,?,?,?,?,?)', (crawl_id,url,domain,json.dumps(options),'queued',now,now,owner_user_id))
             db.execute('INSERT OR IGNORE INTO pages(crawl_id,url,depth,parent_url,discovered_at,state) VALUES(?,?,0,NULL,?,?)', (crawl_id,url,now,'queued'))
             self.activity(db,crawl_id,'info','Crawl queued.',url)
 

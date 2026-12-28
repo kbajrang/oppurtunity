@@ -14,10 +14,17 @@ class CrawlScheduler:
             rows=db.execute('SELECT id,worker_pid FROM crawls WHERE status="running"').fetchall()
             for row in rows:
                 pid=row['worker_pid']
+                if pid and not self._stored_worker_matches(pid,row['id']):pid=None
                 if pid:
                     try:os.kill(pid,signal.SIGSTOP)
                     except OSError:pid=None
                 db.execute('UPDATE crawls SET status="paused",worker_pid=?,updated_at=? WHERE id=?',(pid,timestamp(),row['id']))
+    @staticmethod
+    def _stored_worker_matches(pid,crawl_id):
+        try:
+            command=subprocess.check_output(['ps','-p',str(pid),'-o','command='],text=True,timeout=2).strip()
+            return 'backend.app.crawler.worker' in command and str(crawl_id) in command
+        except (OSError,subprocess.SubprocessError):return False
     def start(self,crawl_id):
         with self.lock:
             process=self.processes.get(crawl_id)
@@ -33,7 +40,7 @@ class CrawlScheduler:
             if proc and proc.poll() is None:os.kill(proc.pid,signal.SIGSTOP)
             else:
                 crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
-                if pid:
+                if pid and self._stored_worker_matches(pid,crawl_id):
                     try:os.kill(pid,signal.SIGSTOP)
                     except OSError:pass
             with self.store.connect() as db:db.execute('UPDATE crawls SET status="paused",updated_at=? WHERE id=?',(timestamp(),crawl_id));self.store.activity(db,crawl_id,'info','Crawl paused by user.')
@@ -46,7 +53,7 @@ class CrawlScheduler:
             else:
                 crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
                 resumed=False
-                if pid:
+                if pid and self._stored_worker_matches(pid,crawl_id):
                     try:os.kill(pid,signal.SIGCONT);resumed=True
                     except OSError:resumed=False
                 if resumed:
@@ -61,7 +68,7 @@ class CrawlScheduler:
                 proc.terminate()
             else:
                 crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
-                if pid:
+                if pid and self._stored_worker_matches(pid,crawl_id):
                     try:os.kill(pid,signal.SIGCONT);os.kill(pid,signal.SIGTERM)
                     except OSError:pass
             with self.store.connect() as db:db.execute('UPDATE crawls SET status="cancelled",stage="cancelled",updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',(timestamp(),timestamp(),crawl_id));self.store.activity(db,crawl_id,'info','Crawl cancelled by user.')

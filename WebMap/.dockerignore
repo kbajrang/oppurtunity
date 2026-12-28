@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+dist
+.venv
+__pycache__
+*.py[cod]
+backend/*.sqlite3
+backend/*.sqlite3-*
+backend/document_storage
+backend/**/test_*.py
+playwright-report
+.playwright-mcp
