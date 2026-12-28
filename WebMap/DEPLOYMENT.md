@@ -35,6 +35,12 @@ The backend container needs one always-running service and a persistent mount at
 
 Use `GET /api/health` for the host health check. Keep the number of API instances at one while SQLite is used. Keep the document directory on the same persistent mount as the database. Render documents persistent disks as available on paid web services in its [disk documentation](https://render.com/docs/disks); Railway documents persistent volumes and per-GB billing in its [volume reference](https://docs.railway.com/volumes/reference). Provider capabilities and charges can change. Review the current provider billing page before creating a service. No service should be provisioned without the account holder’s approval.
 
+### Railway Free setup used for this project
+
+The Railway workspace is on its Free plan. This plan currently has one project per workspace and includes a shared usage-credit allowance, one 0.5 GB persistent volume, and serverless sleep when idle. If usage reaches the included credits, services stop until the next cycle; do not upgrade the workspace unless you approve the cost. The free limits and behavior are described in the [Railway Free plan documentation](https://docs.railway.com/pricing/free-plan).
+
+The WebMap backend service should use GitHub branch `main`, root directory `WebMap/backend`, and its Dockerfile. Attach the project’s single volume to this service at `/data`. Set `PORT=8000`, `WEBMAP_ENV=production`, `WEBMAP_AUTH_REQUIRED=true`, `WEBMAP_DB_PATH=/data/webmap.sqlite3`, `WEBMAP_DOCUMENT_STORAGE=/data/document_storage`, `WEBMAP_COOKIE_SECURE=true`, `WEBMAP_COOKIE_SAMESITE=none`, and `WEBMAP_CORS_ORIGINS` to the exact Vercel origin. Add `WEBMAP_ADMIN_USERNAME` and a unique `WEBMAP_ADMIN_PASSWORD` of at least 12 characters, plus a random `WEBMAP_AUTH_SECRET` of at least 32 characters. Keep the password and session secret out of GitHub and Vercel frontend variables. The Docker entrypoint assigns the mounted data directory to the app user before dropping privileges.
+
 ## Browser cookie and CORS setup
 
 The frontend must send credentialed requests. `WEBMAP_CORS_ORIGINS` must list the exact public frontend origin, with no wildcard. For separate Vercel and backend domains, the session cookie uses `SameSite=None` and `Secure`. Verify registration, login, logout and authenticated API calls over HTTPS after configuring domains. Local Docker defaults to same-site requests and does not require CORS for its nginx proxy.

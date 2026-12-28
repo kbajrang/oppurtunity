@@ -1,8 +1,8 @@
 services:
   api:
     build:
-      context: .
-      dockerfile: backend/Dockerfile
+      context: ./backend
+      dockerfile: Dockerfile
     environment:
       WEBMAP_DB_PATH: /data/webmap.sqlite3
       WEBMAP_DOCUMENT_STORAGE: /data/document_storage
