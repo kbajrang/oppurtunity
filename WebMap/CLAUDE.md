@@ -19,8 +19,6 @@ Run the frontend with `npm run dev` and the backend from this folder with `uvico
 
 Use additive database changes. Keep page, document, opportunity, graph, and evidence provenance intact. Do not add fabricated crawl or extraction results to production screens. Preserve user work already present in the Git worktree.
 
-## Accounts and production
+## Deployment
 
-Local auth can be enabled with `WEBMAP_AUTH_REQUIRED=true`. Production must set `WEBMAP_ENV=production`, `WEBMAP_AUTH_REQUIRED=true`, a unique `WEBMAP_AUTH_SECRET` of at least 32 characters, `WEBMAP_COOKIE_SECURE=true`, `WEBMAP_COOKIE_SAMESITE=none` for a separate Vercel origin, and an exact `WEBMAP_CORS_ORIGINS` value. Keep production SQLite and document files on persistent storage and back them up together. The current architecture is single-instance SQLite; do not scale it across backend instances or claim PostgreSQL support.
-
-See `DEPLOYMENT.md` for container, backup, Vercel and backend host steps and limitations.
+The application has no authentication; all visitors share one public workspace. Do not store sensitive material. Keep the production backend at one instance with SQLite and document storage on persistent storage. See `DEPLOYMENT.md` for run and backup instructions.

@@ -7,12 +7,6 @@ services:
       WEBMAP_DB_PATH: /data/webmap.sqlite3
       WEBMAP_DOCUMENT_STORAGE: /data/document_storage
       WEBMAP_ENV: development
-      WEBMAP_AUTH_REQUIRED: ${WEBMAP_AUTH_REQUIRED:-true}
-      WEBMAP_AUTH_SECRET: ${WEBMAP_AUTH_SECRET:-local-compose-secret-change-before-deploy-1234567890}
-      WEBMAP_ADMIN_USERNAME: ${WEBMAP_ADMIN_USERNAME:-Admin}
-      WEBMAP_ADMIN_PASSWORD: ${WEBMAP_ADMIN_PASSWORD:-Admin123}
-      WEBMAP_COOKIE_SECURE: "false"
-      WEBMAP_COOKIE_SAMESITE: lax
       WEBMAP_CORS_ORIGINS: ${WEBMAP_CORS_ORIGINS:-http://localhost:8080}
     volumes:
       - webmap-data:/data

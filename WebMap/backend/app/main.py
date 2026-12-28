@@ -3,11 +3,10 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 from typing import Optional
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pathlib import Path
 import hashlib
-import hmac
 import json
 from fastapi.middleware.cors import CORSMiddleware
 from backend.app.models.crawl import CrawlCreate
@@ -15,7 +14,6 @@ from backend.app.database.store import Store
 from backend.app.config import document_storage_path
 from backend.app.crawler.scheduler import CrawlScheduler
 from backend.app.crawler.url_normalizer import normalize_url
-from backend.app.auth import COOKIE_NAME, issue_session, password_hash, read_session, verify_password
 import csv
 import io
 import os
@@ -28,69 +26,20 @@ scheduler=CrawlScheduler(store)
 @asynccontextmanager
 async def lifespan(app:FastAPI):
     store.init()
-    if os.getenv('WEBMAP_ENV','development').lower()=='production':
-        if os.getenv('WEBMAP_AUTH_REQUIRED','false').lower()!='true':raise RuntimeError('Production requires WEBMAP_AUTH_REQUIRED=true.')
-        if len(os.getenv('WEBMAP_AUTH_SECRET',''))<32:raise RuntimeError('Production requires a WEBMAP_AUTH_SECRET of at least 32 characters.')
-        admin_password=os.getenv('WEBMAP_ADMIN_PASSWORD','')
-        if not os.getenv('WEBMAP_ADMIN_USERNAME','').strip() or len(admin_password)<12 or admin_password=='Admin123':raise RuntimeError('Production requires a unique WEBMAP_ADMIN_USERNAME and a WEBMAP_ADMIN_PASSWORD of at least 12 characters; the local default is not allowed.')
-        if os.getenv('WEBMAP_COOKIE_SECURE','false').lower()!='true':raise RuntimeError('Production requires WEBMAP_COOKIE_SECURE=true.')
-        if 'WEBMAP_CORS_ORIGINS' not in os.environ or not _origins:raise RuntimeError('Production requires an explicit WEBMAP_CORS_ORIGINS list.')
-        if os.getenv('WEBMAP_COOKIE_SAMESITE','lax').lower()!='none':raise RuntimeError('Production requires WEBMAP_COOKIE_SAMESITE=none for the separated frontend and API origins.')
-    _ensure_admin_account()
+    global _public_user_id
+    with store.connect() as db:
+        db.execute("INSERT OR IGNORE INTO users(email,password_hash,created_at) VALUES('public@webmap.local','disabled',?)",(datetime.now(timezone.utc).isoformat(),))
+        _public_user_id=db.execute("SELECT id FROM users WHERE email='public@webmap.local'").fetchone()['id']
+        db.execute('UPDATE research_projects SET owner_user_id=?',(_public_user_id,))
     yield
 
 app=FastAPI(title='WebMap Crawler API',version='0.3.0',lifespan=lifespan)
 _origins=[x.strip() for x in os.getenv('WEBMAP_CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=_origins,allow_credentials=True,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['Content-Type'])
-_auth_required=os.getenv('WEBMAP_AUTH_REQUIRED','false').lower()=='true'
-_auth_attempts={}
+app.add_middleware(CORSMiddleware,allow_origins=_origins,allow_credentials=False,allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'],allow_headers=['Content-Type'])
+_public_user_id=1
 
 def _user_id(request:Request):
-    return read_session(request.cookies.get(COOKIE_NAME)) if request else None
-
-def _ensure_admin_account():
-    username=os.getenv('WEBMAP_ADMIN_USERNAME','Admin').strip()
-    password=os.getenv('WEBMAP_ADMIN_PASSWORD','Admin123')
-    if not username or not password:return
-    now=datetime.now(timezone.utc).isoformat()
-    with store.connect() as db:
-        db.execute('INSERT INTO users(email,password_hash,created_at) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET password_hash=excluded.password_hash',("admin@webmap.local",password_hash(password),now))
-        if _auth_required and os.getenv('WEBMAP_ENV','development').lower()!='production':
-            admin=db.execute('SELECT id FROM users WHERE email=?',('admin@webmap.local',)).fetchone()
-            db.execute('UPDATE crawls SET owner_user_id=? WHERE owner_user_id IS NULL',(admin['id'],))
-
-def _owned_crawl(crawl_id, user_id):
-    with store.connect() as db:row=db.execute('SELECT owner_user_id FROM crawls WHERE id=?',(crawl_id,)).fetchone()
-    return bool(row and (not _auth_required or row['owner_user_id']==user_id))
-
-@app.middleware('http')
-async def protect_private_resources(request:Request,call_next):
-    path=request.url.path
-    if request.method=='OPTIONS' or not path.startswith('/api/') or path in ('/api/health','/api/auth/register','/api/auth/login','/api/auth/logout','/api/auth/me'):
-        return await call_next(request)
-    uid=_user_id(request)
-    if _auth_required and not uid:
-        from fastapi.responses import JSONResponse
-        return JSONResponse({'detail':'Sign in to access this resource.'},status_code=401)
-    if _auth_required:
-        match=re.match(r'^/api/crawls/([^/]+)',path)
-        if match and not _owned_crawl(match.group(1),uid):
-            from fastapi.responses import JSONResponse
-            return JSONResponse({'detail':'Resource not found.'},status_code=404)
-        match=re.match(r'^/api/documents/(\d+)',path)
-        if match:
-            with store.connect() as db:row=db.execute('SELECT c.owner_user_id FROM documents d JOIN crawls c ON c.id=d.crawl_id WHERE d.id=?',(int(match.group(1)),)).fetchone()
-            if not row or row['owner_user_id']!=uid:
-                from fastapi.responses import JSONResponse
-                return JSONResponse({'detail':'Resource not found.'},status_code=404)
-        match=re.match(r'^/api/opportunities/(\d+)',path)
-        if match:
-            with store.connect() as db:row=db.execute('SELECT c.owner_user_id FROM opportunities o JOIN crawls c ON c.id=o.crawl_id WHERE o.id=?',(int(match.group(1)),)).fetchone()
-            if not row or row['owner_user_id']!=uid:
-                from fastapi.responses import JSONResponse
-                return JSONResponse({'detail':'Resource not found.'},status_code=404)
-    request.state.user_id=uid
-    return await call_next(request)
+    return _public_user_id
 
 def get_crawl_or_404(crawl_id):
     crawl=store.get_crawl(crawl_id)
@@ -100,51 +49,6 @@ def get_crawl_or_404(crawl_id):
 @app.get('/api/health')
 def health():return {'status':'ok','service':'webmap-crawler'}
 
-@app.post('/api/auth/register',status_code=201)
-def register(payload:dict,request:Request,response:Response):
-    email=str(payload.get('email','')).strip().lower();password=str(payload.get('password',''))
-    if len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):raise HTTPException(422,'Enter a valid email address.')
-    if not 12<=len(password)<=128:raise HTTPException(422,'Password must be 12 to 128 characters long.')
-    now=time.time();ip=request.client.host if request.client else 'unknown';attempts=[t for t in _auth_attempts.get(ip,[]) if now-t<60]
-    if len(attempts)>=10:raise HTTPException(429,'Too many account attempts. Try again shortly.')
-    attempts.append(now);_auth_attempts[ip]=attempts
-    try:
-        with store.connect() as db:
-            cur=db.execute('INSERT INTO users(email,password_hash,created_at) VALUES(?,?,?)',(email,password_hash(password),datetime.now(timezone.utc).isoformat()));uid=cur.lastrowid
-    except Exception as exc:
-        if 'UNIQUE' in str(exc).upper():raise HTTPException(409,'An account with that email already exists.')
-        raise
-    response.set_cookie(COOKIE_NAME,issue_session(uid),httponly=True,secure=os.getenv('WEBMAP_COOKIE_SECURE','false').lower()=='true',samesite=os.getenv('WEBMAP_COOKIE_SAMESITE','lax'),max_age=43200,path='/')
-    return {'id':uid,'email':email}
-
-@app.post('/api/auth/login')
-def login(payload:dict,request:Request,response:Response):
-    username=str(payload.get('username','')).strip();email=str(payload.get('email','')).strip().lower();password=str(payload.get('password',''))
-    now=time.time();ip=request.client.host if request.client else 'unknown';attempts=[t for t in _auth_attempts.get(ip,[]) if now-t<60]
-    if len(attempts)>=10:raise HTTPException(429,'Too many sign-in attempts. Try again shortly.')
-    attempts.append(now);_auth_attempts[ip]=attempts
-    if username:
-        configured_username=os.getenv('WEBMAP_ADMIN_USERNAME','Admin').strip()
-        valid_username=bool(configured_username) and hmac.compare_digest(username.casefold(),configured_username.casefold())
-        with store.connect() as db:row=db.execute('SELECT id,email,password_hash FROM users WHERE email=?',('admin@webmap.local',)).fetchone()
-        if not valid_username or not row or not verify_password(password,row['password_hash']):raise HTTPException(401,'Username or password is incorrect.')
-    else:
-        with store.connect() as db:row=db.execute('SELECT id,email,password_hash FROM users WHERE email=?',(email,)).fetchone()
-        if not row or not verify_password(password,row['password_hash']):raise HTTPException(401,'Email or password is incorrect.')
-    response.set_cookie(COOKIE_NAME,issue_session(row['id']),httponly=True,secure=os.getenv('WEBMAP_COOKIE_SECURE','false').lower()=='true',samesite=os.getenv('WEBMAP_COOKIE_SAMESITE','lax'),max_age=43200,path='/')
-    return {'id':row['id'],'email':row['email']}
-
-@app.post('/api/auth/logout')
-def logout(response:Response):
-    response.delete_cookie(COOKIE_NAME,path='/');return {'status':'signed_out'}
-
-@app.get('/api/auth/me')
-def auth_me(request:Request):
-    uid=_user_id(request)
-    if not uid:return {'authenticated':False,'auth_required':_auth_required}
-    with store.connect() as db:row=db.execute('SELECT id,email,created_at FROM users WHERE id=?',(uid,)).fetchone()
-    return {'authenticated':bool(row),'auth_required':_auth_required,'user':dict(row) if row else None}
-
 def _project_or_404(project_id:int, user_id:int):
     with store.connect() as db:row=db.execute('SELECT * FROM research_projects WHERE id=? AND owner_user_id=?',(project_id,user_id)).fetchone()
     if not row:raise HTTPException(404,'Research project not found.')
@@ -153,14 +57,12 @@ def _project_or_404(project_id:int, user_id:int):
 @app.get('/api/research/projects')
 def research_projects(request:Request):
     uid=_user_id(request)
-    if not uid:raise HTTPException(401,'Sign in to use research projects.')
     with store.connect() as db:rows=db.execute('SELECT p.*,COUNT(pc.crawl_id) website_count FROM research_projects p LEFT JOIN research_project_crawls pc ON pc.project_id=p.id WHERE p.owner_user_id=? GROUP BY p.id ORDER BY p.updated_at DESC',(uid,)).fetchall()
     return {'items':[dict(r) for r in rows]}
 
 @app.post('/api/research/projects',status_code=201)
 def create_research_project(payload:dict,request:Request):
     uid=_user_id(request);name=str(payload.get('name','')).strip()
-    if not uid:raise HTTPException(401,'Sign in to create a research project.')
     if not name or len(name)>120:raise HTTPException(422,'Project name must be 1 to 120 characters.')
     now=datetime.now(timezone.utc).isoformat()
     with store.connect() as db:cur=db.execute('INSERT INTO research_projects(owner_user_id,name,created_at,updated_at) VALUES(?,?,?,?)',(uid,name,now,now));project_id=cur.lastrowid
@@ -223,7 +125,6 @@ def _crawl_ids_arg(value:str,uid:int):
 @app.get('/api/research/search')
 def research_search(request:Request,crawl_ids:str=Query(min_length=1),q:str=Query(min_length=1,max_length=200),website:Optional[str]=None,content_type:Optional[str]=None,category:Optional[str]=None,status:Optional[str]=None,organisation:Optional[str]=None,date_from:Optional[str]=None,date_to:Optional[str]=None,geographic_location:Optional[str]=None,document_type:Optional[str]=None,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0)):
     uid=_user_id(request)
-    if not uid:raise HTTPException(401,'Sign in to search research projects.')
     ids=_crawl_ids_arg(crawl_ids,uid);terms=[x for x in re.findall(r'[\w@.+-]+',q) if x]
     if not terms:return {'items':[],'total':0,'limit':limit,'offset':offset}
     match=' AND '.join('"'+x.replace('"','""')+'"*' for x in terms);marks=','.join('?' for _ in ids);rows=[]
@@ -378,19 +279,15 @@ def combined_research_graph(request:Request,crawl_ids:str=Query(min_length=1),vi
 
 @app.get('/api/crawls')
 def recent_crawls(limit:int=Query(100,ge=1,le=500),request:Request=None):
-    if not _auth_required:return {'items':store.recent_crawls(limit)}
-    uid=_user_id(request)
-    with store.connect() as db:ids=[r['id'] for r in db.execute('SELECT id FROM crawls WHERE owner_user_id=? ORDER BY created_at DESC LIMIT ?',(uid,limit)).fetchall()]
-    return {'items':[store.get_crawl(cid) for cid in ids]}
+    return {'items':store.recent_crawls(limit)}
 
 @app.get('/api/statistics')
 def actual_statistics(request:Request):
-    uid=_user_id(request);where=' WHERE owner_user_id=?' if _auth_required else '';params=(uid,) if _auth_required else ()
     with store.connect() as db:
-        crawls=db.execute('SELECT COUNT(*) FROM crawls'+where,params).fetchone()[0]
-        pages_count=db.execute('SELECT COUNT(*) FROM pages p JOIN crawls c ON c.id=p.crawl_id'+(' WHERE c.owner_user_id=?' if _auth_required else ''),params).fetchone()[0]
-        documents_count=db.execute('SELECT COUNT(*) FROM documents d JOIN crawls c ON c.id=d.crawl_id'+(' WHERE c.owner_user_id=?' if _auth_required else ''),params).fetchone()[0]
-        opportunity_count=db.execute('SELECT COUNT(*) FROM opportunities o JOIN crawls c ON c.id=o.crawl_id'+(' WHERE c.owner_user_id=?' if _auth_required else ''),params).fetchone()[0]
+        crawls=db.execute('SELECT COUNT(*) FROM crawls').fetchone()[0]
+        pages_count=db.execute('SELECT COUNT(*) FROM pages').fetchone()[0]
+        documents_count=db.execute('SELECT COUNT(*) FROM documents').fetchone()[0]
+        opportunity_count=db.execute('SELECT COUNT(*) FROM opportunities').fetchone()[0]
     return {'websites':crawls,'pages':pages_count,'documents':documents_count,'opportunities':opportunity_count}
 
 @app.post('/api/crawls',status_code=202)
@@ -623,11 +520,6 @@ def search_opportunities(q:str=Query(min_length=1,max_length=200),crawl_id:Optio
     where,filters=_opportunity_filters(crawl_id,category,organisation,status,deadline_after,deadline_before,min_funding,max_funding,source_website,geographic_coverage,None,document_type)
     where=(where+' AND ' if where else ' WHERE ')+'o.id IN (SELECT CAST(opportunity_id AS INTEGER) FROM opportunity_search WHERE opportunity_search MATCH ?)'
     params=(*filters,match)
-    if _auth_required:
-        uid=_user_id(request)
-        with store.connect() as db:owned=[r['id'] for r in db.execute('SELECT id FROM crawls WHERE owner_user_id=?',(uid,)).fetchall()]
-        if not owned:return {'query':q,'items':[],'total':0,'limit':limit,'offset':offset}
-        where+=' AND o.crawl_id IN ('+','.join('?' for _ in owned)+')';params=(*params,*owned)
     try:
         with store.connect() as db:
             total=db.execute('SELECT COUNT(*) FROM opportunities o'+where,params).fetchone()[0]
@@ -640,23 +532,12 @@ def search_opportunities(q:str=Query(min_length=1,max_length=200),crawl_id:Optio
 def opportunity_categories(crawl_id:Optional[str]=None,request:Request=None):
     from backend.app.discovery.engine import ensure_registry
     ensure_registry(store)
-    if _auth_required and crawl_id and not _owned_crawl(crawl_id,_user_id(request)):raise HTTPException(404,'Crawl not found.')
     with store.connect() as db:
-        if _auth_required and not crawl_id:
-            rows=db.execute('SELECT c.category_id,c.label,c.description,COUNT(o.id) count FROM opportunity_categories c LEFT JOIN opportunities o ON o.category=c.category_id AND o.crawl_id IN (SELECT id FROM crawls WHERE owner_user_id=?) GROUP BY c.category_id ORDER BY c.label',(_user_id(request),)).fetchall()
-        else:rows=db.execute('SELECT c.category_id,c.label,c.description,COUNT(o.id) count FROM opportunity_categories c LEFT JOIN opportunities o ON o.category=c.category_id'+(' AND o.crawl_id=?' if crawl_id else '')+' GROUP BY c.category_id ORDER BY c.label',(crawl_id,) if crawl_id else ()).fetchall()
+        rows=db.execute('SELECT c.category_id,c.label,c.description,COUNT(o.id) count FROM opportunity_categories c LEFT JOIN opportunities o ON o.category=c.category_id'+(' AND o.crawl_id=?' if crawl_id else '')+' GROUP BY c.category_id ORDER BY c.label',(crawl_id,) if crawl_id else ()).fetchall()
     return {'items':[dict(row) for row in rows]}
 
 @app.get('/api/opportunities/statistics')
 def opportunity_statistics(crawl_id:Optional[str]=None,request:Request=None):
-    if _auth_required and crawl_id and not _owned_crawl(crawl_id,_user_id(request)):raise HTTPException(404,'Crawl not found.')
-    if _auth_required and not crawl_id:
-        uid=_user_id(request)
-        with store.connect() as db:
-            total=db.execute('SELECT COUNT(*) FROM opportunities o JOIN crawls c ON c.id=o.crawl_id WHERE c.owner_user_id=?',(uid,)).fetchone()[0]
-            statuses={r['status']:r['n'] for r in db.execute('SELECT o.status,COUNT(*) n FROM opportunities o JOIN crawls c ON c.id=o.crawl_id WHERE c.owner_user_id=? GROUP BY o.status',(uid,)).fetchall()}
-            cats=db.execute('SELECT COUNT(DISTINCT o.category) FROM opportunities o JOIN crawls c ON c.id=o.crawl_id WHERE c.owner_user_id=?',(uid,)).fetchone()[0]
-        return {'total':total,'open':statuses.get('Open',0),'upcoming':statuses.get('Upcoming',0),'closed':statuses.get('Closed',0),'needs_verification':statuses.get('Needs verification',0),'categories':cats,'statuses':statuses}
     where=' WHERE crawl_id=?' if crawl_id else '';params=(crawl_id,) if crawl_id else ()
     with store.connect() as db:
         total=db.execute('SELECT COUNT(*) FROM opportunities'+where,params).fetchone()[0]
