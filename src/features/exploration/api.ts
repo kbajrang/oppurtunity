@@ -1,4 +1,5 @@
 import type { ExplorationConfig, ExplorationJob } from './types'
+import { authHeaders } from '../../lib/auth'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 interface ApiCrawl {
@@ -20,7 +21,7 @@ function mapCrawl(crawl:ApiCrawl):ExplorationJob {
 }
 async function request(path:string,init?:RequestInit):Promise<ApiCrawl>{
   let response:Response
-  try{response=await fetch(`${API_BASE}${path}`,{...init,headers:{'Content-Type':'application/json',...init?.headers}})}
+  try{response=await fetch(`${API_BASE}${path}`,{...init,headers:{'Content-Type':'application/json',...authHeaders(),...init?.headers}})}
   catch{throw new Error('Can’t reach the WebMap API. Start the backend and try again.')}
   const body=await response.json().catch(()=>({detail:'The backend returned an unreadable response.'}))
   if(!response.ok)throw new Error(typeof body.detail==='string'?body.detail:`Request failed (${response.status}).`)

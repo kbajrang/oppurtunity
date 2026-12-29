@@ -3,6 +3,7 @@ import { Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, ArrowUpRight, CircleHelp, FileText, Globe2, HeartHandshake, Layers3, Settings2 } from 'lucide-react'
 import Topbar from './components/Topbar'
 import StatCard from './components/StatCard'
+import { AuthCallback, AuthProvider, SignInGate, authHeaders, useAuth } from './lib/auth'
 import ExplorationWorkspace from './features/exploration/ExplorationWorkspace'
 import { defaultExplorationConfig } from './features/exploration/types'
 import { validateWebsiteUrl } from './features/exploration/url'
@@ -14,8 +15,23 @@ import SearchEverything from './features/SearchEverything'
 const WebsiteMaps = lazy(() => import('./features/WebsiteMaps'))
 const CombinedResearchMap = lazy(() => import('./features/CombinedResearchMap'))
 
+function AppRoutes() {
+  const { user, loading, authRequired } = useAuth()
+  const location = useLocation()
+  if (location.pathname === '/auth/callback') {
+    return <Routes><Route path="/auth/callback" element={<AuthCallback />} /></Routes>
+  }
+  if (loading) {
+    return <div className="map-empty">Loading your workspace…</div>
+  }
+  if (authRequired && !user) {
+    return <SignInGate />
+  }
+  return <Routes><Route path="/" element={<Dashboard />} /><Route path="/auth/callback" element={<AuthCallback />} /><Route path="/explore" element={<ExplorationWorkspace />} /><Route path="/content/:crawlId" element={<ContentExplorer />} /><Route path="/documents" element={<DocumentsExplorer />} /><Route path="/documents/:crawlId" element={<DocumentsExplorer />} /><Route path="/opportunities" element={<OpportunityExplorer />} /><Route path="/opportunities/:crawlId" element={<OpportunityExplorer />} /><Route path="/research" element={<ResearchWorkspace />} /><Route path="/research/map" element={<Suspense fallback={<div className="map-empty">Loading combined research map…</div>}><CombinedResearchMap /></Suspense>} /><Route path="/search" element={<SearchEverything />} /><Route path="/maps" element={<Suspense fallback={<div className="map-empty">Loading website maps…</div>}><WebsiteMaps /></Suspense>} /><Route path="/maps/:crawlId" element={<Suspense fallback={<div className="map-empty">Loading website map…</div>}><WebsiteMaps /></Suspense>} /><Route path="*" element={<ComingSoon title="Page not found" />} /></Routes>
+}
+
 function App() {
-  return <div className="app-shell"><Topbar /><main className="main-shell"><div className="page-wrap"><Routes><Route path="/" element={<Dashboard />} /><Route path="/explore" element={<ExplorationWorkspace />} /><Route path="/content/:crawlId" element={<ContentExplorer />} /><Route path="/documents" element={<DocumentsExplorer />} /><Route path="/documents/:crawlId" element={<DocumentsExplorer />} /><Route path="/opportunities" element={<OpportunityExplorer />} /><Route path="/opportunities/:crawlId" element={<OpportunityExplorer />} /><Route path="/research" element={<ResearchWorkspace />} /><Route path="/research/map" element={<Suspense fallback={<div className="map-empty">Loading combined research map…</div>}><CombinedResearchMap /></Suspense>} /><Route path="/search" element={<SearchEverything />} /><Route path="/maps" element={<Suspense fallback={<div className="map-empty">Loading website maps…</div>}><WebsiteMaps /></Suspense>} /><Route path="/maps/:crawlId" element={<Suspense fallback={<div className="map-empty">Loading website map…</div>}><WebsiteMaps /></Suspense>} /><Route path="*" element={<ComingSoon title="Page not found" />} /></Routes></div></main></div>
+  return <AuthProvider><div className="app-shell"><Topbar /><main className="main-shell"><div className="page-wrap"><AppRoutes /></div></main></div></AuthProvider>
 }
 
 function Dashboard() {
@@ -24,7 +40,7 @@ function Dashboard() {
   const [recent,setRecent]=useState<{id:string;domain:string;start_url:string;status:string;pages_discovered:number;documents_discovered:number;extracted_count:number;created_at:string}[]>([])
   const [stats,setStats]=useState({websites:0,pages:0,documents:0,opportunities:0})
   const navigate = useNavigate()
-  useEffect(()=>{let active=true;const api=import.meta.env.VITE_API_BASE_URL??'/api';Promise.all([fetch(`${api}/crawls?limit=8`,{}).then(r=>r.json()),fetch(`${api}/statistics`,{}).then(r=>r.json())]).then(([crawls,actual])=>{if(!active)return;setRecent(crawls.items??[]);setStats(actual)}).catch(()=>{});return()=>{active=false}},[])
+  useEffect(()=>{let active=true;const api=import.meta.env.VITE_API_BASE_URL??'/api';const headers=authHeaders();Promise.all([fetch(`${api}/crawls?limit=8`,{headers}).then(r=>r.json()),fetch(`${api}/statistics`,{headers}).then(r=>r.json())]).then(([crawls,actual])=>{if(!active)return;setRecent(crawls.items??[]);setStats(actual)}).catch(()=>{});return()=>{active=false}},[])
   function handleExplore(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const value = url.trim()

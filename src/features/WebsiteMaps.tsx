@@ -5,13 +5,14 @@ import './WebsiteMaps.css'
 import { ArrowLeft, ArrowUpRight, ChevronRight, CircleAlert, ExternalLink, FileSearch, Filter, Focus, Layers3, LoaderCircle, Minus, Plus, RefreshCw, Search, Trees, Waypoints } from 'lucide-react'
 
 const API=import.meta.env.VITE_API_BASE_URL??'/api'
+import { authHeaders } from '../lib/auth'
 type GraphNode={id:string;node_type:string;label:string;source_url:string|null;parent_id:string|null;related_entity_id:string|null;description:string|null;content_ref_type:string|null;content_ref_id:string|null;status:string|null;metadata:Record<string,unknown>;parent?:{id:string;label:string;node_type:string;source_url:string|null};connected_count?:number;relationships?:GraphEdge[];updated_at?:string}
 type GraphEdge={id:number;source_node_id:string;target_node_id:string;edge_type:string;source_url:string|null;explanation:string;relationship_method:string;origin_type:string;origin_id:string;source_label?:string;source_type?:string;target_label?:string;target_type?:string}
 type Graph={nodes:GraphNode[];edges:GraphEdge[];status?:string;truncated?:boolean}
 type Crawl={id:string;domain:string;start_url:string;status:string;pages_discovered:number;documents_discovered:number;created_at:string}
 const nodeColors:Record<string,string>={website:'#6d9075',page:'#7890a7',navigation:'#95a4ad',section:'#8b9a86',heading:'#a1aa9d',table:'#c09a68',document:'#9b7e9a',pdf_page:'#aa91a8',excel_sheet:'#8c9f9d',presentation_slide:'#8997a9',opportunity:'#6f9b7c',organisation:'#718b9b',evidence:'#baa06b',external_reference:'#a6aaa7'}
 const typeLabels:Record<string,string>={website:'Website',page:'Page',navigation:'Navigation',section:'Section',heading:'Heading',table:'Table',document:'Document',pdf_page:'PDF page',excel_sheet:'Excel sheet',presentation_slide:'Slide',opportunity:'Opportunity',organisation:'Organisation',evidence:'Evidence',external_reference:'External reference'}
-async function api<T>(path:string,init?:RequestInit):Promise<T>{const r=await fetch(`${API}${path}`,{...init,headers:{'Content-Type':'application/json',...init?.headers}});const body=await r.json().catch(()=>({detail:'The server returned an unreadable response.'}));if(!r.ok)throw new Error(body.detail||`Request failed (${r.status})`);return body as T}
+async function api<T>(path:string,init?:RequestInit):Promise<T>{const r=await fetch(`${API}${path}`,{...init,headers:{'Content-Type':'application/json',...authHeaders(),...init?.headers}});const body=await r.json().catch(()=>({detail:'The server returned an unreadable response.'}));if(!r.ok)throw new Error(body.detail||`Request failed (${r.status})`);return body as T}
 
 export default function WebsiteMaps(){
  const {crawlId}=useParams();const navigate=useNavigate();const cyRef=useRef<Core|null>(null);const hostRef=useRef<HTMLDivElement|null>(null)

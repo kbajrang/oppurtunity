@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
-import { BookOpen, Compass, Files, Globe2, Home, Map, Menu, Search, Sparkles, X } from 'lucide-react'
+import { BookOpen, Compass, Files, Globe2, Home, LogOut, Map, Menu, Search, Sparkles, X } from 'lucide-react'
+import { useAuth } from '../lib/auth'
 
 const navLinks = [
   { label: 'Home', to: '/', icon: Home },
@@ -14,6 +15,7 @@ const navLinks = [
 
 export default function Topbar() {
   const [open, setOpen] = useState(false)
+  const { user, authRequired, loginWithGoogle, logout } = useAuth()
   return (
     <header className="topnav">
       <div className="topnav-inner">
@@ -29,6 +31,24 @@ export default function Topbar() {
             </NavLink>
           ))}
         </nav>
+        {authRequired && (
+          <div className="topnav-auth">
+            {user ? (
+              <>
+                <span className="user-pill" title={user.email}>
+                  {user.avatar_url && <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" />}
+                  <span>{user.name || user.email}</span>
+                </span>
+                <button type="button" className="signout-btn" onClick={() => void logout()} title="Sign out">
+                  <LogOut size={14} />
+                  <span>Sign out</span>
+                </button>
+              </>
+            ) : (
+              <button type="button" className="signin-mini-btn" onClick={loginWithGoogle}>Sign in</button>
+            )}
+          </div>
+        )}
         <button type="button" className="topnav-toggle" aria-label={open ? 'Close navigation' : 'Open navigation'} onClick={() => setOpen((v) => !v)}>
           {open ? <X size={20} /> : <Menu size={20} />}
         </button>
@@ -41,6 +61,12 @@ export default function Topbar() {
               <span>{label}</span>
             </NavLink>
           ))}
+          {authRequired && user && (
+            <button type="button" className="topnav-link" onClick={() => { setOpen(false); void logout() }}>
+              <LogOut size={16} strokeWidth={1.9} />
+              <span>Sign out ({user.email})</span>
+            </button>
+          )}
         </nav>
       )}
     </header>

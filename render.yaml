@@ -15,5 +15,21 @@ services:
         value: /data/document_storage
       - key: WEBMAP_CORS_ORIGINS
         value: https://oppurtunity.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+      - key: WEBMAP_FRONTEND_URL
+        value: https://oppurtunity.vercel.app
+      - key: WEBMAP_BACKEND_URL
+        value: https://webmap-backend-0l1a.onrender.com
       - key: WEBMAP_CONCURRENT_REQUESTS
         value: "2"
+      - key: WEBMAP_AUTH_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: webmap-backups

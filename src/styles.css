@@ -52,3 +52,19 @@
 .topnav-mobile{display:none;flex-direction:column;gap:4px;padding:10px 16px 14px;border-top:1px solid #edf1ee;background:#fff}
 .stat-card small,.stat-note{display:none}
 @media(max-width:860px){.topnav-inner{padding:0 16px}.topnav-links{display:none}.topnav-toggle{display:inline-flex}.topnav-mobile{display:flex}.topnav-mobile .topnav-link{border-radius:9px;height:40px}.page-wrap{padding:24px 16px 40px}}
+
+/* OAuth sign-in gate & topbar account controls */
+.topnav-auth { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.user-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px 4px 6px; border-radius: 999px; background: #eef3ef; color: #2b3f33; font-size: 13px; font-weight: 500; max-width: 180px; }
+.user-pill img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.user-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signout-btn, .signin-mini-btn { display: inline-flex; align-items: center; gap: 5px; padding: 6px 11px; border-radius: 999px; border: 1px solid #d7e0d9; background: #fff; color: #2e3b33; font-size: 13px; font-weight: 500; cursor: pointer; }
+.signout-btn:hover, .signin-mini-btn:hover { background: #f3f7f4; border-color: #b7c8bc; }
+.auth-gate { display: flex; align-items: center; justify-content: center; min-height: 62vh; padding: 24px 12px; }
+.auth-card { width: 100%; max-width: 420px; background: #fff; border: 1px solid #e2e8e3; border-radius: 20px; padding: 36px 30px; text-align: center; box-shadow: 0 12px 34px rgba(34, 58, 44, 0.06); display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.auth-card h1 { margin: 4px 0 0; font-size: 24px; color: #1f2e25; }
+.auth-card p { margin: 0; font-size: 14.5px; line-height: 1.55; color: #56675c; }
+.google-signin-btn { margin-top: 6px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 18px; border-radius: 12px; border: 1px solid #d4ddd7; background: #fff; color: #1f2e25; font-size: 15px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease; }
+.google-signin-btn:hover { background: #f7faf8; border-color: #9cb4a3; box-shadow: 0 4px 14px rgba(34, 58, 44, 0.08); }
+.auth-footnote { display: inline-flex; align-items: center; gap: 6px; color: #67786d; font-size: 12.5px; margin-top: 4px; }
+@media (max-width: 900px) { .topnav-auth { display: none; } }

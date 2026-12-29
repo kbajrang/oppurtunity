@@ -3,6 +3,7 @@ import os
 from scrapy.crawler import CrawlerProcess
 from backend.app.config import USER_AGENT, REQUEST_DELAY, CONCURRENT_REQUESTS, REQUEST_TIMEOUT, MAX_RETRIES
 from backend.app.crawler.spider import WebMapSpider, PublicHostMiddleware
+from backend.app.database import cloud_sync
 from backend.app.database.store import Store, timestamp
 
 
@@ -37,6 +38,8 @@ def run(crawl_id: str, database: str):
             db.execute('UPDATE crawls SET status="failed",stage="error",last_error=?,updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',(message,timestamp(),timestamp(),crawl_id))
             store.activity(db,crawl_id,'error',message)
         raise
+    finally:
+        cloud_sync.backup_now(database)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('crawl_id');parser.add_argument('database');args=parser.parse_args();run(args.crawl_id,args.database)

@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 from backend.app.config import DATABASE_PATH
 
 
@@ -238,6 +238,11 @@ class Store:
             crawl_columns={row['name'] for row in db.execute('PRAGMA table_info(crawls)').fetchall()}
             if 'owner_user_id' not in crawl_columns:db.execute('ALTER TABLE crawls ADD COLUMN owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL')
             db.execute('CREATE INDEX IF NOT EXISTS idx_crawls_owner ON crawls(owner_user_id,created_at)')
+            user_columns={row['name'] for row in db.execute('PRAGMA table_info(users)').fetchall()}
+            if 'google_sub' not in user_columns:db.execute('ALTER TABLE users ADD COLUMN google_sub TEXT')
+            if 'name' not in user_columns:db.execute('ALTER TABLE users ADD COLUMN name TEXT')
+            if 'avatar_url' not in user_columns:db.execute('ALTER TABLE users ADD COLUMN avatar_url TEXT')
+            db.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL')
             db.execute('INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(8,?)',(timestamp(),))
             if 'worker_pid' not in crawl_columns:db.execute('ALTER TABLE crawls ADD COLUMN worker_pid INTEGER')
             for col in ('extracted_count','tables_discovered','interactive_discovered','embedded_discovered'):
@@ -272,8 +277,29 @@ class Store:
             data['extracted_pages']=db.execute('SELECT COUNT(*) FROM pages WHERE crawl_id=? AND extracted_at IS NOT NULL',(crawl_id,)).fetchone()[0]
             return data
 
-    def recent_crawls(self,limit=100):
-        with self.connect() as db:ids=[r['id'] for r in db.execute('SELECT id FROM crawls ORDER BY created_at DESC LIMIT ?',(limit,)).fetchall()]
+    def upsert_google_user(self, email: str, google_sub: str, name: str, avatar_url: Optional[str] = None) -> dict[str, Any]:
+        now = timestamp()
+        with self.connect() as db:
+            row = db.execute('SELECT id,email,name,avatar_url,google_sub,created_at FROM users WHERE google_sub=? OR email=?', (google_sub, email)).fetchone()
+            if row:
+                db.execute('UPDATE users SET email=?,google_sub=?,name=?,avatar_url=? WHERE id=?', (email, google_sub, name, avatar_url, row['id']))
+                updated = db.execute('SELECT id,email,name,avatar_url,created_at FROM users WHERE id=?', (row['id'],)).fetchone()
+                return dict(updated)
+            cur = db.execute('INSERT INTO users(email,password_hash,created_at,google_sub,name,avatar_url) VALUES(?,?,?,?,?,?)', (email, 'oauth:google', now, google_sub, name, avatar_url))
+            created = db.execute('SELECT id,email,name,avatar_url,created_at FROM users WHERE id=?', (cur.lastrowid,)).fetchone()
+            return dict(created)
+
+    def get_user(self, user_id: int) -> Optional[dict[str, Any]]:
+        with self.connect() as db:
+            row = db.execute('SELECT id,email,name,avatar_url,created_at FROM users WHERE id=?', (user_id,)).fetchone()
+            return dict(row) if row else None
+
+    def recent_crawls(self, limit=100, owner_user_id=None):
+        with self.connect() as db:
+            if owner_user_id is not None:
+                ids=[r['id'] for r in db.execute('SELECT id FROM crawls WHERE owner_user_id=? ORDER BY created_at DESC LIMIT ?',(owner_user_id,limit)).fetchall()]
+            else:
+                ids=[r['id'] for r in db.execute('SELECT id FROM crawls ORDER BY created_at DESC LIMIT ?',(limit,)).fetchall()]
         return [self.get_crawl(crawl_id) for crawl_id in ids]
 
     def pages(self,crawl_id,limit=1000,offset=0):
