@@ -1,3 +1,4 @@
+# Syncs the Docker backend to Hugging Face Spaces on changes to backend/ or Dockerfile
 name: Deploy Backend to Hugging Face Spaces
 
 on:
