@@ -9,7 +9,13 @@ from .status_detector import detect_status
 from .confidence_scorer import score_candidate
 
 GENERIC_HEADINGS={'funding','grants','opportunities','schemes','apply','applications','careers','research','about','programme','program','details','eligibility'}
-ORG_PATTERNS=[re.compile(r'(?i)\b(?:offered|provided|administered|implemented|funded|supported)\s+by\s+([A-Z][\w&.,() -]{2,90})'),re.compile(r'(?i)\b(?:ministry|department|foundation|corporation|university|organisation|organization)\s+of\s+[A-Z][\w&.,() -]{2,80}')]
+ORG_PATTERNS=[
+  re.compile(r'\b(?:offered|provided|administered|implemented|funded|supported)\s+by\s+(?:the\s+)?([A-Z][\w&.,() -]{2,80})',re.I),
+  re.compile(r'\b((?:Ministry|Department|Foundation|Corporation|University|Organisation|Organization|Trust|Council|Board)\s+of\s+[A-Z][A-Za-z&.,() -]{2,70})')
+]
+ORG_STOP_RE=re.compile(r'\s+(?:to\s+(?:support|promote|provide|encourage|fund|help|enable|assist|develop|create|establish|facilitate)|for\s+(?:the|a|an|all|research|projects|funding)|which\b|that\b|is\b|are\b|was\b|were\b|has\b|have\b|in\s+collaboration|under\s+the)\b|(?<!\bGovt)(?<!\bSt)(?<!\bDr)(?<!\bNo)\.\s|\.$|;',re.I)
+SLUG_HEADING_RE=re.compile(r'^[a-z0-9]+(?:[-_][a-z0-9]+)+$',re.I)
+SLUG_NOISE_RE=re.compile(r'(?i)(?:^|[-_])(tab|pane|panel|accordion|section|modal|card|box|col|row|collapse|wrapper|container)(?:$|[-_])')
 GEO=re.compile(r'(?i)\b(India|across India|national|statewide|rural India|Telangana|Andhra Pradesh|Karnataka|Tamil Nadu|Kerala|Maharashtra|Odisha|Rajasthan|Gujarat|Madhya Pradesh|Uttar Pradesh|Assam|Himachal Pradesh|Jammu and Kashmir|international|global)\b')
 DURATION=re.compile(r'(?i)\b(?:for\s+)?\d+(?:\.\d+)?\s*(?:months?|years?|weeks?)\b')
 BENEFICIARY=re.compile(r'(?i)\b(farmers?|students?|researchers?|early career researchers?|nonprofits?|non-profit organisations?|ngos?|women|tribal communities|indigenous communities|startups?|small businesses|young professionals?|graduates?)\b')
@@ -79,12 +85,18 @@ def classify_group(group,keywords,rules,today=None):
     }
     return facts
 
+def _is_slug_noise(heading):
+    return bool(heading and ' ' not in heading and SLUG_HEADING_RE.match(heading) and SLUG_NOISE_RE.search(heading))
+
 def _title(group,category,text):
     heading=(group.get('heading') or group.get('title') or '').strip()
-    if heading and len(heading)<150 and normalize(heading) not in GENERIC_HEADINGS:return heading
+    if heading and len(heading)<150 and normalize(heading) not in GENERIC_HEADINGS and not _is_slug_noise(heading):return heading
     for sentence in sentences(text):
         m=re.search(r'(?i)(?:applications? (?:are )?invited for|call for (?:proposals|applications) (?:for|on)|grant (?:for|to)|scheme for|recruitment for|fellowship in|funding for)\s+(.{8,130})',sentence)
         if m:return m.group(1).strip(' .:;')
+    if _is_slug_noise(heading):
+        cleaned=re.sub(r'[-_]+',' ',SLUG_NOISE_RE.sub('',heading)).strip().title()
+        if cleaned:return cleaned
     return heading or (sentences(text)[0][:130] if sentences(text) else 'Untitled opportunity')
 
 def _description(text,category_hits,intents):
@@ -99,7 +111,10 @@ def _description(text,category_hits,intents):
 def _organisation(text):
     for pattern in ORG_PATTERNS:
         m=pattern.search(text)
-        if m:return m.group(1).strip(' .,:;') if m.lastindex else m.group(0).strip()
+        if m:
+            raw=(m.group(1) if m.lastindex else m.group(0)).strip(' .,:;')
+            cleaned=ORG_STOP_RE.split(raw,1)[0].strip(' .,:;')
+            if 3<=len(cleaned)<=80:return cleaned
     return None
 
 def _subcategory(category,terms):return terms[0] if terms else category

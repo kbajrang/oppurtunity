@@ -89,8 +89,17 @@ class DocumentProcessor:
         if ext in ('docx','xlsx','pptx'):
             if not body.startswith(b'PK') or len(body)>OFFICE_UNCOMPRESSED_LIMIT: raise ValueError('Office package signature or size check failed.')
             with zipfile.ZipFile(io.BytesIO(body)) as archive:
-                total=sum(info.file_size for info in archive.infolist())
-                if total>OFFICE_UNCOMPRESSED_LIMIT: raise ValueError('Office package exceeds decompressed size limit.')
+                total=0
+                for info in archive.infolist():
+                    if info.file_size>OFFICE_UNCOMPRESSED_LIMIT:
+                        raise ValueError('Office package exceeds decompressed size limit.')
+                    with archive.open(info) as member:
+                        while True:
+                            chunk=member.read(65536)
+                            if not chunk:break
+                            total+=len(chunk)
+                            if total>OFFICE_UNCOMPRESSED_LIMIT:
+                                raise ValueError('Office package exceeds decompressed size limit.')
                 required={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}[ext]
                 if required not in archive.namelist(): raise ValueError('Office package is missing its document structure.')
         if ext in ('txt','csv','html','htm') and b'\x00' in body[:4096]: raise ValueError('Text file contains binary data.')
@@ -223,7 +232,7 @@ class DocumentProcessor:
                 cells=[]
                 for cell in row:
                     val=cellvalue(cell);link=hyperlink(cell) if ext=='xlsx' else None
-                    if ext=='xls' and val==2: val=''
+                    if ext=='xls' and cell.ctype==xlrd.XL_CELL_ERROR: val=''
                     cells.append({'value':_clean(val),'formula':_clean(val) if isinstance(val,str) and val.startswith('=') else None,'hyperlink':link})
                 if ridx==1:headers=[cell['value'] for cell in cells]
                 rowtext=' | '.join(cell['value'] for cell in cells if cell['value'])
@@ -244,7 +253,7 @@ class DocumentProcessor:
         try:dialect=csv.Sniffer().sniff(sample,delimiters=',;\t|')
         except csv.Error:dialect=csv.excel
         try:
-            frame=pd.read_csv(io.StringIO(text),sep=dialect.delimiter,encoding=encoding,dtype=str,keep_default_na=False,on_bad_lines='skip',engine='python')
+            frame=pd.read_csv(io.StringIO(text),sep=dialect.delimiter,dtype=str,keep_default_na=False,on_bad_lines='skip',engine='python')
             rows=[list(frame.columns)]+frame.values.tolist()
         except Exception:rows=list(csv.reader(io.StringIO(text),dialect))
         db.execute('INSERT OR REPLACE INTO spreadsheet_workbooks(document_id,workbook_name,sheet_count,metadata_json) VALUES(?,?,1,?)',(doc['id'],doc['filename'],json.dumps({'encoding':encoding,'delimiter':dialect.delimiter})))

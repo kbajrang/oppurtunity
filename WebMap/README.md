@@ -2,6 +2,59 @@
 
 WebMap is a local-first website discovery and content research workspace. Phase 1 established the responsive dashboard. Phase 2 added crawl configuration. Phase 3 added a real Scrapy crawler and SQLite resource index. Phase 4 extracts structured HTML content. Phase 5 extracts supported linked files. Phase 6 adds deterministic evidence-backed opportunity discovery. Phase 7 adds interactive, source-traceable website maps.
 
+## What is WebMap?
+
+WebMap (Opportunity Scout) turns a website into a searchable, evidence-backed knowledge base. Give it a URL and it crawls the site, extracts the text, tables, accordions/tabs and linked documents (PDF, Word, Excel, PowerPoint, CSV, scanned PDFs via OCR), then detects **opportunities** such as funding calls, grants, fellowships, internships, vacancies, tenders/RFPs, training programmes and CSR schemes. It also draws an interactive map of how the pages, documents and findings connect.
+
+Everything is deterministic and traceable: no AI or paid APIs are used. Every detected opportunity links back to the exact page, document page, sheet row or slide it came from, with the matched keywords and rule IDs that explain why it was flagged.
+
+### Who it is for
+
+- **NGOs, researchers and students** who track grants, fellowships, internships and calls for proposals across many institutional websites.
+- **Consultants and vendors** who watch for tenders and RFPs.
+- **Job seekers** who monitor careers and vacancy pages.
+- **Analysts and journalists** who need to search and cite the contents of large sites and their PDFs.
+
+### How it works
+
+1. **Explore website:** enter a URL and set depth, page limit, document handling, OCR and domain scope. The crawler respects `robots.txt` and applies a request delay.
+2. **Extract:** pages and documents are parsed into structured, searchable content (SQLite FTS5).
+3. **Discover opportunities:** rules scan the stored content (no recrawl) and produce opportunities with category, organisation, amount, deadline, status (Open / Upcoming / Closed / Historical / Needs verification), confidence (0-100) and source evidence.
+4. **Explore the results:** filter, search, compare, map and export them.
+
+### Main screens
+
+| Screen | What you can do |
+| --- | --- |
+| Overview | Dashboard of crawls and totals |
+| Explore website | Start, pause, resume or cancel a crawl; browse extracted content |
+| Website maps | Interactive graph (hierarchy, relationships, opportunities) with search and source links |
+| Research workspace | Group several websites into a project, compare opportunities, list organisations, export PDF, DOCX or CSV reports |
+| Discover opportunities | Run or re-run detection per website; filter by category, status, deadline, funding, organisation, geography and file type; view evidence |
+| Extracted documents | Browse and search the text of downloaded files |
+| Search everything | One search across pages, documents and opportunities |
+
+### Typical uses
+
+- Find every open funding call, tender or vacancy on a site, including those buried in PDFs.
+- Track a list of institutions in one research project and compare their programmes side by side.
+- Check *why* something was flagged and open the original source to verify it.
+- Export a sourced report for sharing.
+
+### Quick start (Docker)
+
+```sh
+docker compose up -d --build
+```
+
+Open `http://localhost:8080`, choose **Explore website**, enter a URL (for example `https://example.org/`) and start the crawl. When it completes, open **Discover opportunities**, select the website and click **Run discovery**.
+
+### Troubleshooting
+
+- **Site shows 0 pages / 0 opportunities:** the crawl may not have finished, or the containers are running an old image. After pulling or editing code, rebuild with `docker compose up -d --build`.
+- **Crawl ends as "failed" with pages still queued:** older versions queued images and other non-HTML files as pages. This is fixed in the crawler, which now skips static assets. Start a new crawl.
+- Results reflect only successfully extracted content. Treat detections as leads to verify, not guarantees.
+
 ## Run locally
 
 Requirements: Node.js/npm and Python 3.9+.
@@ -154,10 +207,14 @@ docker compose up --build
 
 Open `http://localhost:8080`. SQLite and managed documents persist in the `webmap-data` named volume. For a clean local stop, use `docker compose down`; avoid `docker compose down -v` unless you intend to erase the local database and document files.
 
-### Production boundary and remaining work
+### Privacy
 
-The frontend is deployed at `https://oppurtunity.vercel.app/`; the Railway backend must be redeployed from the current source after configuration changes. Set `VITE_API_BASE_URL` to the backend origin plus `/api` and set the backend CORS origin to the exact Vercel origin. Keep SQLite and `/data/document_storage` on persistent storage and back them up together.
+WebMap stores everything (crawls, documents, results) in a local SQLite file and a local folder inside a Docker volume on your computer. Nothing is sent to any third party, and the Docker setup listens only on `127.0.0.1`, so other devices on your network cannot reach it. Anyone who can open the app sees all stored data, because there is no login. Keep it local, or add authentication before hosting it publicly. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Production uses persistent SQLite and is configured for a single backend instance. Horizontal scaling, multi-host jobs, object storage, PostgreSQL migration, and durable queue recovery for graph/discovery tasks are not implemented. Crawl jobs run as local worker processes and require persistent storage. The shared workspace is public and does not isolate data by visitor.
+### Limits
 
-The Git worktree already contained user changes when this phase began. Those changes were retained. No commit, push or hosting deployment was made because the repository root is outside the writable project root and remote credentials were not supplied. GitHub Actions configuration must be placed in the parent repository’s `.github/workflows` directory to run; that location was not writable from this workspace.
+Production uses persistent SQLite and a single backend instance. Horizontal scaling, object storage, PostgreSQL and durable queues are not implemented. Crawl jobs run as local worker processes and need persistent storage.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

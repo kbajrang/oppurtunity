@@ -19,6 +19,23 @@ class CrawlScheduler:
                     try:os.kill(pid,signal.SIGSTOP)
                     except OSError:pid=None
                 db.execute('UPDATE crawls SET status="paused",worker_pid=?,updated_at=? WHERE id=?',(pid,timestamp(),row['id']))
+    def recover_incomplete(self):
+        """Resume queued jobs and repair falsely completed jobs with queued pages."""
+        with self.store.connect() as db:
+            rows=db.execute('''SELECT c.id,c.status FROM crawls c
+                WHERE c.status='queued' OR (c.status='complete' AND EXISTS
+                (SELECT 1 FROM pages p WHERE p.crawl_id=c.id AND p.state='queued'))''').fetchall()
+            for row in rows:
+                if row['status']=='complete':
+                    db.execute('UPDATE crawls SET status="queued",stage="crawling",finished_at=NULL,last_error=NULL,updated_at=? WHERE id=?',(timestamp(),row['id']))
+                    self.store.activity(db,row['id'],'error','Previous run was marked complete with pages still queued; retrying the unfinished crawl.')
+        for row in rows:
+            try:self.start(row['id'])
+            except Exception as exc:
+                with self.store.connect() as db:
+                    message=f'Could not start crawler worker: {exc}'
+                    db.execute('UPDATE crawls SET status="failed",stage="error",last_error=?,updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',(message,timestamp(),timestamp(),row['id']))
+                    self.store.activity(db,row['id'],'error',message)
     @staticmethod
     def _stored_worker_matches(pid,crawl_id):
         try:
@@ -63,12 +80,20 @@ class CrawlScheduler:
         with self.lock:
             proc=self.processes.get(crawl_id)
             if proc and proc.poll() is None:
-                try:os.killpg(os.getpgid(proc.pid),signal.SIGCONT)
-                except OSError:pass
-                proc.terminate()
+                try:
+                    pgid=os.getpgid(proc.pid)
+                    os.killpg(pgid,signal.SIGCONT)
+                    os.killpg(pgid,signal.SIGTERM)
+                except OSError:
+                    proc.terminate()
             else:
                 crawl=self.store.get_crawl(crawl_id);pid=crawl and crawl.get('worker_pid')
                 if pid and self._stored_worker_matches(pid,crawl_id):
-                    try:os.kill(pid,signal.SIGCONT);os.kill(pid,signal.SIGTERM)
-                    except OSError:pass
+                    try:
+                        pgid=os.getpgid(pid)
+                        os.killpg(pgid,signal.SIGCONT)
+                        os.killpg(pgid,signal.SIGTERM)
+                    except OSError:
+                        try:os.kill(pid,signal.SIGCONT);os.kill(pid,signal.SIGTERM)
+                        except OSError:pass
             with self.store.connect() as db:db.execute('UPDATE crawls SET status="cancelled",stage="cancelled",updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',(timestamp(),timestamp(),crawl_id));self.store.activity(db,crawl_id,'info','Crawl cancelled by user.')

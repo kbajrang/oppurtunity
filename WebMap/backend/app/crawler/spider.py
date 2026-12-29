@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import scrapy
 from scrapy import signals
-from scrapy.http import Response
+from scrapy.http import Response, TextResponse
 from backend.app.config import USER_AGENT
 from backend.app.crawler.deduplication import Deduplicator
 from backend.app.crawler.url_normalizer import normalize_url, is_internal
@@ -15,8 +15,9 @@ from backend.app.crawler.robots import RobotsPolicy
 from backend.app.services.html_extractor import HtmlExtractor,persist_extraction
 from backend.app.services.dynamic_extract import needs_browser,render_page
 
-DOC_TYPES={'pdf','docx','doc','xlsx','xls','csv','pptx','ppt','txt','html','htm','docm','xlsm','pptm'}
-PROCESSABLE_DOC_TYPES={'pdf','docx','xlsx','xls','csv','pptx','txt','html','htm'}
+DOC_TYPES={'pdf','docx','doc','xlsx','xls','csv','pptx','ppt','txt','docm','xlsm','pptm'}
+PROCESSABLE_DOC_TYPES={'pdf','docx','xlsx','xls','csv','pptx','txt'}
+ASSET_TYPES={'jpg','jpeg','png','gif','svg','webp','ico','bmp','tif','tiff','avif','css','js','map','woff','woff2','ttf','eot','otf','mp3','mp4','webm','avi','mov','wav','ogg','zip','rar','gz','tar','7z','exe','dmg','apk'}
 
 class PublicHostMiddleware:
     """Block private/reserved destinations before requests to reduce SSRF exposure."""
@@ -37,7 +38,7 @@ class PublicHostMiddleware:
             source=normalize_url(request.url)
             if target and source:
                 with spider.store.connect() as db:
-                    db.execute('UPDATE pages SET status_code=?,redirect_url=? WHERE crawl_id=? AND url=?',(response.status,target,spider.crawl_id,source))
+                    db.execute('UPDATE pages SET status_code=?,redirect_url=?,state="redirected" WHERE crawl_id=? AND url=?',(response.status,target,spider.crawl_id,source))
                     spider.store.activity(db,spider.crawl_id,'link',f'Redirect ({response.status}) to {target}',source)
         return response
 
@@ -57,7 +58,7 @@ class WebMapSpider(scrapy.Spider):
         self.only_domain=self.options.get('sameDomainOnly',True) and not self.allow_external
         self.max_depth=int(self.options.get('maxDepth',3));self.max_pages=int(self.options.get('maxPages',100))
         self.include_documents=bool(self.options.get('includeDocuments',True));self.seen=set();self.sitemap_seen=set()
-    def start_requests(self):
+    def _initial_requests(self):
         self.set_status('running','crawling')
         start=self.crawl['start_url']
         with self.store.connect() as db: queued=db.execute('SELECT url,parent_url,depth FROM pages WHERE crawl_id=? AND state="queued" ORDER BY id',(self.crawl_id,)).fetchall()
@@ -65,18 +66,20 @@ class WebMapSpider(scrapy.Spider):
             yield scrapy.Request(page['url'],callback=self.parse_page,errback=self.errback,meta={'depth':page['depth'],'parent':page['parent_url']},dont_filter=True)
         robots=RobotsPolicy.robots_url(start)
         yield scrapy.Request(robots,callback=self.parse_robots,errback=self.errback,meta={'resource_type':'robots'},dont_filter=True)
+    def start_requests(self):
+        # Compatibility for Scrapy releases before 2.13.
+        yield from self._initial_requests()
+    async def start(self):
+        # Scrapy 2.13+ uses the async start hook. Keep this explicit so queued
+        # pages are never mistaken for a successfully completed empty crawl.
+        for request in self._initial_requests():
+            yield request
     def set_status(self,status,stage=None):
         with self.store.connect() as db:
             db.execute('UPDATE crawls SET status=?,stage=COALESCE(?,stage),updated_at=? WHERE id=?',(status,stage,timestamp(),self.crawl_id))
     def on_response_received(self,response,request,spider):
-        if 300<=response.status<400:
-            location=response.headers.get('Location',b'').decode('latin1')
-            target=normalize_url(location,response.url)
-            if target:
-                source=normalize_url(request.url)
-                with self.store.connect() as db:
-                    db.execute('UPDATE pages SET status_code=?,redirect_url=? WHERE crawl_id=? AND url=?',(response.status,target,self.crawl_id,source))
-                    self.store.activity(db,self.crawl_id,'link',f'Redirect ({response.status}) to {target}',source)
+        # Redirect updates and activity logs are recorded in PublicHostMiddleware.process_response.
+        return None
     def parse_robots(self,response):
         if response.status<400:
             for sitemap in RobotsPolicy.sitemap_urls(response.text,response.url):yield self.sitemap_request(sitemap)
@@ -102,6 +105,12 @@ class WebMapSpider(scrapy.Spider):
                     if self.can_queue(target,response.url,0,internal):
                         yield scrapy.Request(target,callback=self.parse_page,errback=self.errback,meta={'depth':0,'parent':response.url})
     def parse_page(self,response):
+        if not isinstance(response,TextResponse):
+            skipped=normalize_url(response.request.url)
+            if skipped:
+                with self.store.connect() as db:
+                    db.execute('UPDATE pages SET status_code=?,content_type=?,state="visited" WHERE crawl_id=? AND url=?',(response.status,response.headers.get('Content-Type',b'').decode('latin1').split(';')[0] or None,self.crawl_id,skipped))
+            return
         redirect_chain=response.meta.get('redirect_urls',[])
         if redirect_chain:
             redirect_source=normalize_url(redirect_chain[0])
@@ -152,6 +161,7 @@ class WebMapSpider(scrapy.Spider):
                     limit=int(self.options.get('maxDocumentBytes',25_000_000))
                     yield scrapy.Request(target,callback=self.download_document,errback=self.errback,meta={'resource_type':'document','document_id':document_id,'download_maxsize':limit,'max_retry_times':2},priority=-1)
                 continue
+            if extension in ASSET_TYPES:continue
             internal=is_internal(target,self.domain,self.include_subdomains)
             if self.only_domain and not internal:continue
             if not internal and not self.allow_external:continue
@@ -192,11 +202,21 @@ class WebMapSpider(scrapy.Spider):
         request=failure.request
         response=getattr(failure.value,'response',None)
         status=getattr(response,'status',None)
+        if request.meta.get('resource_type')=='robots' and status==404:
+            self.log('robots.txt returned 404; continuing crawl.')
+            return
         message=f'HTTP {status}' if status else str(failure.value)
         if request.meta.get('document_id'):
             with self.store.connect() as db:
                 db.execute('UPDATE documents SET extraction_status="failed",error_message=? WHERE id=?',(message,request.meta['document_id']))
                 db.execute('INSERT INTO document_processing_errors(document_id,stage,message,created_at) VALUES(?,?,?,?)',(request.meta['document_id'],'download',message,timestamp()))
+        elif request.meta.get('resource_type') not in ('robots','sitemap'):
+            normalized=normalize_url(request.url)
+            if normalized:
+                lower=message.lower()
+                page_state='blocked' if ('robots.txt' in lower or 'non-public' in lower) else 'error'
+                with self.store.connect() as db:
+                    db.execute('UPDATE pages SET state=?,status_code=COALESCE(?,status_code) WHERE crawl_id=? AND url=? AND state="queued"',(page_state,status,self.crawl_id,normalized))
         self.record_error(request.url,message,status)
     def record_error(self,url,message,status=None):
         with self.store.connect() as db:
@@ -207,5 +227,10 @@ class WebMapSpider(scrapy.Spider):
         crawl=self.store.get_crawl(self.crawl_id)
         if crawl and crawl['status'] not in ('cancelled','paused'):
             with self.store.connect() as db:
-                db.execute('UPDATE crawls SET status=?,stage=?,updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',('complete' if reason=='finished' else 'failed','complete' if reason=='finished' else 'error',timestamp(),timestamp(),self.crawl_id))
-                self.store.activity(db,self.crawl_id,'info',f'Crawl {"completed" if reason=="finished" else "stopped"}: {reason}.')
+                remaining=db.execute('SELECT COUNT(*) FROM pages WHERE crawl_id=? AND state="queued"',(self.crawl_id,)).fetchone()[0]
+                successful=reason=='finished' and remaining==0
+                message=(f'Crawl completed: {self.crawl_id} finished with all queued pages processed.' if successful else
+                         f'Crawl did not finish cleanly ({reason}); {remaining} page(s) remain queued.' if remaining else
+                         f'Crawl stopped: {reason}.')
+                db.execute('UPDATE crawls SET status=?,stage=?,last_error=?,updated_at=?,finished_at=?,worker_pid=NULL WHERE id=?',('complete' if successful else 'failed','complete' if successful else 'error',None if successful else message,timestamp(),timestamp(),self.crawl_id))
+                self.store.activity(db,self.crawl_id,'info' if successful else 'error',message)

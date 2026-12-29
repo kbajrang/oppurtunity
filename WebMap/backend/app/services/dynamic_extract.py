@@ -14,7 +14,7 @@ def needs_browser(body:bytes,enabled:bool)->bool:
         for panel in root.xpath('//*[@role="tabpanel"]|//*[@role="region"]|//*[contains(translate(@class,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"tab-pane")]'):
             if len(' '.join(panel.itertext()).strip())<25:empty_panels=True;break
         for control in root.xpath('//*[@aria-controls]'):
-            panel_id=control.get('aria-controls');panels=root.xpath(f'//*[@id="{panel_id}"]') if panel_id else []
+            panel_id=control.get('aria-controls');panels=root.xpath('//*[@id=$target]',target=panel_id) if panel_id else []
             if panels and len(' '.join(panels[0].itertext()).strip())<25:empty_panels=True;break
     except Exception:visible_text=0;empty_panels=False
     script_present='<script' in sample

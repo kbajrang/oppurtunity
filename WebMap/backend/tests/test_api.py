@@ -18,10 +18,13 @@ class FakeScheduler:
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.old_store=api.store;self.old_scheduler=api.scheduler
+        self.tmp=tempfile.TemporaryDirectory();self.old_store=api.store;self.old_scheduler=api.scheduler;self.old_user_id=api._public_user_id
         api.store=Store(Path(self.tmp.name)/'api.sqlite3');api.scheduler=FakeScheduler(api.store)
+        with api.store.connect() as db:
+            db.execute("INSERT INTO users(email,password_hash,created_at) VALUES('public@webmap.local','disabled','test')")
+            api._public_user_id=db.execute("SELECT id FROM users WHERE email='public@webmap.local'").fetchone()['id']
     def tearDown(self):
-        api.store=self.old_store;api.scheduler=self.old_scheduler;self.tmp.cleanup()
+        api.store=self.old_store;api.scheduler=self.old_scheduler;api._public_user_id=self.old_user_id;self.tmp.cleanup()
     def test_crawl_lifecycle_and_resource_endpoints(self):
         crawl=api.create_crawl(CrawlCreate(url='https://example.org',maxDepth=2,maxPages=20))
         cid=crawl['id'];self.assertEqual(crawl['status'],'running')

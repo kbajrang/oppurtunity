@@ -13,6 +13,19 @@ DATE_RE=re.compile(r'\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}-\d{2}-\d{2}|(?:Jan
 def clean_text(node):
     return ' '.join(' '.join(node.itertext()).split())
 
+def safe_link(base_url,href):
+    if not href:return None
+    target=urljoin(base_url,href.strip())
+    scheme=urlsplit(target).scheme.lower()
+    if scheme in ('http','https','mailto','tel'):return target
+    return None
+
+def by_id(root,value):
+    return root.xpath('//*[@id=$target]',target=value) if value else []
+
+def by_labelledby(root,value):
+    return root.xpath('//*[@aria-labelledby=$target]',target=value) if value else []
+
 def selector_for(node):
     dom_id=node.get('id')
     if dom_id:return '#'+dom_id
@@ -93,34 +106,36 @@ class HtmlExtractor:
                 add('accordion',node,heading=parent_heading,data={'label':label,'content':clean_text(node),'expanded':True},parent=parent_heading_index)
             elif node.get('role')=='tab' or node.get('data-toggle')=='tab' or node.get('data-bs-toggle')=='tab':
                 panel_id=node.get('aria-controls') or (node.get('href','').lstrip('#'))
-                panels=root.xpath(f'//*[@id="{panel_id}"]') if panel_id else []
+                panels=by_id(root,panel_id)
                 content=clean_text(panels[0]) if panels else ''
                 add('tab',node,text=' '.join(part for part in (clean_text(node),content) if part),heading=parent_heading,data={'panel_id':panel_id,'content':content,'selected':node.get('aria-selected')=='true'},parent=parent_heading_index)
             elif tag=='a':
-                href=node.get('href')
-                add('menu_link',node,heading=parent_heading,data={'label':clean_text(node),'url':urljoin(url,href)},link=urljoin(url,href),parent=parent_heading_index)
+                href=safe_link(url,node.get('href'))
+                if href:add('menu_link',node,heading=parent_heading,data={'label':clean_text(node),'url':href},link=href,parent=parent_heading_index)
             elif tag=='iframe':
-                src=node.get('src')
-                add('embedded_resource',node,heading=parent_heading,data={'title':node.get('title'),'url':urljoin(url,src) if src else None},link=urljoin(url,src) if src else None,parent=parent_heading_index)
+                src=safe_link(url,node.get('src'))
+                if src:add('embedded_resource',node,heading=parent_heading,data={'title':node.get('title'),'url':src},link=src,parent=parent_heading_index)
             elif tag=='select':
                 options=[{'label':clean_text(option),'value':option.get('value'),'selected':option.get('selected') is not None} for option in node.xpath('./option')]
                 add('menu',node,heading=parent_heading,data={'label':node.get('aria-label') or node.get('name'),'options':options},parent=parent_heading_index)
             elif node.get('role')=='menuitem':
-                href=node.get('href')
-                add('menu_link',node,heading=parent_heading,data={'label':clean_text(node),'url':urljoin(url,href) if href else None},link=urljoin(url,href) if href else None,parent=parent_heading_index)
+                href=safe_link(url,node.get('href'))
+                add('menu_link',node,heading=parent_heading,data={'label':clean_text(node),'url':href},link=href,parent=parent_heading_index)
         for node in root.xpath('//a[@href and not(ancestor::nav) and not(ancestor::table)]'):
             href=node.get('href')
-            if href and not href.lower().startswith(('mailto:','tel:')):
+            if href and not href.strip().lower().startswith(('mailto:','tel:')):
+                safe=safe_link(url,href)
+                if not safe:continue
                 preceding=node.xpath('preceding::*[self::h1 or self::h2 or self::h3 or self::h4 or self::h5 or self::h6][1]')
                 parent_heading=clean_text(preceding[0]) if preceding else None
                 parent_heading_index=node_to_item.get(preceding[0]) if preceding else None
-                add('inline_link',node,heading=parent_heading,data={'label':clean_text(node),'url':urljoin(url,href)},link=urljoin(url,href),parent=parent_heading_index)
+                add('inline_link',node,heading=parent_heading,data={'label':clean_text(node),'url':safe},link=safe,parent=parent_heading_index)
         # Generic accordion patterns and ARIA panels, without clicking arbitrary controls.
         for node in root.xpath('//*[@aria-expanded="true" or @aria-expanded="false"] | //*[(contains(translate(@class,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"accordion") or contains(translate(@class,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"collapse") or contains(translate(@class,"ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz"),"faq")) and not(self::details)]'):
             if node in node_to_item or not clean_text(node):continue
             label=node.get('aria-label') or node.get('aria-labelledby') or clean_text(node.xpath('./*[self::h2 or self::h3 or self::h4 or self::button][1]')[0]) if node.xpath('./*[self::h2 or self::h3 or self::h4 or self::button]') else clean_text(node)
-            panel_id=node.get('aria-controls');panels=root.xpath(f'//*[@id="{panel_id}"]') if panel_id else []
-            if not panels and node.get('id'):panels=root.xpath(f'//*[@aria-labelledby="{node.get("id")}"]')
+            panel_id=node.get('aria-controls');panels=by_id(root,panel_id)
+            if not panels and node.get('id'):panels=by_labelledby(root,node.get('id'))
             associated=clean_text(panels[0]) if panels else clean_text(node.getnext()) if node.getnext() is not None else ''
             content=' '.join(part for part in (clean_text(node),associated) if part)
             add('accordion',node,text=content,heading=label,data={'label':label,'content':content,'expanded':node.get('aria-expanded')=='true'})
@@ -152,14 +167,13 @@ def persist_extraction(store,crawl_id,page_id,source_url,result,method='static_h
         for item in result['items']:
             parent=ids.get(item['parent_index']) if item['parent_index'] is not None else None
             cur=db.execute('INSERT OR IGNORE INTO content_items(crawl_id,page_id,parent_content_id,content_type,heading,content_text,data_json,source_url,section_heading,dom_id,selector,source_anchor,original_link,extraction_method,extracted_at,dedupe_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(crawl_id,page_id,parent,item['type'],item.get('heading'),item.get('text'),json.dumps(item.get('data'),ensure_ascii=False) if item.get('data') is not None else None,source_url,item.get('heading'),item.get('dom_id'),item.get('selector'),item.get('anchor'),item.get('original_link'),method,extracted_at,item['dedupe_key']))
-            if cur.lastrowid:ids[item['index']]=cur.lastrowid
+            if cur.rowcount and cur.lastrowid:
+                ids[item['index']]=cur.lastrowid
+                if item.get('text'):
+                    db.execute('INSERT INTO content_search(content_id,crawl_id,content_type,heading,body) VALUES(?,?,?,?,?)',(cur.lastrowid,crawl_id,item['type'],item.get('heading') or '',item['text']))
             else:
                 row=db.execute('SELECT id FROM content_items WHERE crawl_id=? AND page_id=? AND dedupe_key=?',(crawl_id,page_id,item['dedupe_key'])).fetchone()
                 if row:ids[item['index']]=row['id']
-            if item.get('text'):
-                content_id=ids.get(item['index'])
-                if content_id:
-                    db.execute('INSERT INTO content_search(content_id,crawl_id,content_type,heading,body) VALUES(?,?,?,?,?)',(content_id,crawl_id,item['type'],item.get('heading') or '',item['text']))
         db.execute('UPDATE pages SET extracted_at=? WHERE id=?',(extracted_at,page_id))
         db.execute('UPDATE crawls SET extracted_count=(SELECT COUNT(*) FROM content_items WHERE crawl_id=?),tables_discovered=(SELECT COUNT(*) FROM content_items WHERE crawl_id=? AND content_type="table"),interactive_discovered=(SELECT COUNT(*) FROM content_items WHERE crawl_id=? AND content_type IN ("accordion","tab","tab_panel")),embedded_discovered=(SELECT COUNT(*) FROM content_items WHERE crawl_id=? AND content_type="embedded_resource"),updated_at=? WHERE id=?',(crawl_id,crawl_id,crawl_id,crawl_id,extracted_at,crawl_id))
         store.activity(db,crawl_id,'section',f'Extracted {len(result["items"])} structured content items.',source_url)

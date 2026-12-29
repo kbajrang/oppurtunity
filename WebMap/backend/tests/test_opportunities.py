@@ -73,6 +73,31 @@ class OpportunityDiscoveryTests(unittest.TestCase):
         self.assertEqual((ranged['value'],ranged['max_value']),(500000,1000000))
         self.assertEqual(extract_amounts('The application closes on 15 December 2027.'),[])
 
+    def test_indian_govt_pdf_dates_amounts_org_and_multipage_merge(self):
+        from backend.app.discovery.classifier import _organisation, _title
+        dates=extract_dates('Proposals Due by 30 th January 2026. Last date for receipt of proposals: 15.02.2027. Link made available from 15 th Jan 2026.')
+        self.assertEqual([d['normalized'] for d in dates['deadlines']],['2026-01-30','2027-02-15'])
+        self.assertEqual([d['normalized'] for d in dates['starts']],['2026-01-15'])
+        amounts=extract_amounts('The typical awards for research projects are Rs. 5-10 lakhs (total amount).')
+        ranged=next(value for value in amounts if value['max_value'])
+        self.assertEqual((ranged['value'],ranged['max_value'],ranged['currency']),(500000,1000000,'INR'))
+        slash_amt=extract_amounts('Grant award of Rs. 5,00,000/- is available.')
+        self.assertTrue(any(a['value']==500000 and a['currency']=='INR' for a in slash_amt))
+        self.assertEqual(_organisation('Funds provided by the Ministry of Education, Govt. of India to support the activities of the IKS Division.'),'Ministry of Education, Govt. of India')
+        self.assertNotEqual(_title({'heading':'vacancy-tab'},'careers','Applications are invited for Research Associate position.'),'vacancy-tab')
+        with self.store.connect() as db:
+            doc=db.execute("INSERT INTO documents(crawl_id,url,filename,file_type,source_page,discovered_at,extraction_status) VALUES(?,?,?,?,?,?,?)",('crawl','https://example.gov.in/research-call.pdf','research-call.pdf','pdf','https://example.gov.in/calls','2026-12-13','complete')).lastrowid
+            db.execute("INSERT INTO document_metadata(document_id,title,metadata_json,updated_at) VALUES(?,?,?,?)",(doc,'Research Proposals Program 2027','{}','2026-12-13'))
+            db.execute("INSERT INTO document_content(document_id,content_type,text,page_number,heading,source_url,extraction_method,created_at,dedupe_key) VALUES(?,?,?,?,?,?,?,?,?)",(doc,'paragraph','Research grant call for proposals. Proposals Due by 30 th January 2028. Submit online.',1,'Research Proposals Program 2027','https://example.gov.in/research-call.pdf','pymupdf','2026-12-13','rcp1'))
+            db.execute("INSERT INTO document_content(document_id,content_type,text,page_number,heading,source_url,extraction_method,created_at,dedupe_key) VALUES(?,?,?,?,?,?,?,?,?)",(doc,'paragraph','Research grant call for proposals. Eligible faculty and NGOs may apply. The typical awards for research projects are Rs. 5-10 lakhs (total amount).',6,'Research Proposals Program 2027','https://example.gov.in/research-call.pdf','pymupdf','2026-12-13','rcp6'))
+        self.discover()
+        with self.store.connect() as db:
+            rows=db.execute("SELECT * FROM opportunities WHERE title='Research Proposals Program 2027'").fetchall()
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]['deadline_date'],'2028-01-30')
+        self.assertEqual(rows[0]['funding_amount_value'],500000)
+        self.assertEqual(rows[0]['funding_amount_max_value'],1000000)
+
     def test_rerun_is_incremental_and_fts_search_uses_saved_records(self):
         first=self.discover();second=self.discover()
         with self.store.connect() as db:

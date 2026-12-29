@@ -6,6 +6,7 @@ __pycache__/
 backend/*.sqlite3
 backend/document_storage/
 .playwright-mcp/
+.agents/
 
 # Local database journal files and macOS metadata
 *.sqlite3-shm

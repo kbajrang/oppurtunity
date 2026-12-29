@@ -27,7 +27,7 @@ async function request(path:string,init?:RequestInit):Promise<ApiCrawl>{
   return body as ApiCrawl
 }
 export const explorationApi={
-  async create(url:string,config:ExplorationConfig){const body=await request('/crawls',{method:'POST',body:JSON.stringify({url,maxDepth:config.maxDepth,maxPages:config.maxPages,includeDocuments:config.includeDocuments,inspectJavaScript:config.inspectJavaScript,inspectInteractive:config.inspectInteractive,sameDomainOnly:config.sameDomainOnly,includeSubdomains:config.includeSubdomains,allowExternal:config.allowExternal,maxInteractionCount:config.maxInteractionCount,maxPageLoadTime:config.maxPageLoadTime,dynamicWaitTime:config.dynamicWaitTime,maxPageBytes:config.maxPageBytes,ocrEnabled:config.ocrEnabled,ocrLanguages:'eng',maxDocumentBytes:config.maxDocumentBytes})});return mapCrawl(body)},
+  async create(url:string,config:ExplorationConfig){const body=await request('/crawls',{method:'POST',body:JSON.stringify({url,maxDepth:config.maxDepth,maxPages:config.maxPages,includeDocuments:config.includeDocuments,inspectJavaScript:config.inspectJavaScript,inspectInteractive:config.inspectInteractive,sameDomainOnly:config.sameDomainOnly,includeSubdomains:config.includeSubdomains,allowExternal:config.allowExternal,requestDelay:config.requestDelay,maxInteractionCount:config.maxInteractionCount,maxPageLoadTime:config.maxPageLoadTime,dynamicWaitTime:config.dynamicWaitTime,maxPageBytes:config.maxPageBytes,ocrEnabled:config.ocrEnabled,ocrLanguages:'eng',maxDocumentBytes:config.maxDocumentBytes})});return mapCrawl(body)},
   async get(id:string){return mapCrawl(await request(`/crawls/${encodeURIComponent(id)}`))},
   async action(id:string,action:'pause'|'resume'|'cancel'){return mapCrawl(await request(`/crawls/${encodeURIComponent(id)}/${action}`,{method:'POST'}))},
 }
@@ -41,3 +41,5 @@ export async function getContent(id:string,options:{limit?:number;offset?:number
  return request(`/crawls/${encodeURIComponent(id)}/content?${query}`) as unknown as Promise<{items:ContentRecord[];limit:number;offset:number}>
 }
 export async function searchContent(id:string,q:string,offset=0){return request(`/crawls/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q)}&limit=50&offset=${offset}`) as unknown as Promise<{items:ContentRecord[];query:string;limit:number;offset:number}>}
+export interface ExtractionStatus { status:string; pages_total:number; pages_extracted:number; items_total:number; tables:number; interactive_sections:number; embedded_resources:number; types:Record<string,number> }
+export async function getExtractionStatus(id:string){return request(`/crawls/${encodeURIComponent(id)}/extraction-status`) as unknown as Promise<ExtractionStatus>}

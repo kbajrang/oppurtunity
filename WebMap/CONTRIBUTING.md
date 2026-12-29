@@ -1,4 +1,4 @@
-# WebMap contributor notes
+# Contributing to WebMap
 
 WebMap is a deterministic website discovery application. Never add AI, LLM, embeddings, or external AI API calls.
 
@@ -19,6 +19,6 @@ Run the frontend with `npm run dev` and the backend from this folder with `uvico
 
 Use additive database changes. Keep page, document, opportunity, graph, and evidence provenance intact. Do not add fabricated crawl or extraction results to production screens. Preserve user work already present in the Git worktree.
 
-## Deployment
+## Privacy model
 
-The application has no authentication; all visitors share one public workspace. Do not store sensitive material. Keep the production backend at one instance with SQLite and document storage on persistent storage. See `DEPLOYMENT.md` for run and backup instructions.
+WebMap has no login. Whoever can open the app sees all stored crawls. Run it on your own machine (the Docker setup only listens on `127.0.0.1`) so your data stays private. Do not expose a shared instance to the internet without adding authentication. See `DEPLOYMENT.md`.

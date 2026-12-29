@@ -92,4 +92,16 @@ class DocumentExtractionTests(unittest.TestCase):
             self.assertEqual(row['extraction_status'],'duplicate');self.assertEqual(row['duplicate_of_id'],self.document_id)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM document_content WHERE document_id=?',(duplicate_id,)).fetchone()[0],0)
 
+    def test_html_document_extraction_uses_bs4(self):
+        html_body=b'<html><head><title>Notice</title></head><body><h1>Grant Call</h1><p>Apply before closing date.</p></body></html>'
+        with self.store.connect() as db:
+            db.execute('UPDATE documents SET file_type="html",filename="notice.html" WHERE id=?',(self.document_id,))
+        class Headers:
+            def get(self,key,default=None):return b'text/html' if key=='Content-Type' else default
+        DocumentProcessor(self.store,Path(self.tmp.name)/'documents').download_and_process(self.document_id,SimpleNamespace(body=html_body,status=200,headers=Headers()))
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT extraction_status FROM documents WHERE id=?',(self.document_id,)).fetchone()[0],'complete')
+            texts=[r['text'] for r in db.execute('SELECT text FROM document_content WHERE document_id=?',(self.document_id,)).fetchall()]
+            self.assertTrue(any('Grant Call' in t for t in texts))
+
 if __name__=='__main__':unittest.main()

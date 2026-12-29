@@ -4,7 +4,10 @@ from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
 TRACKING = {'fbclid','gclid','mc_cid','mc_eid'}
 
 def normalize_url(url: str, base: str | None = None) -> str | None:
-    if base:url=urljoin(base,url)
+    raw=(url or '').strip().replace('\\','/')
+    if not raw:return None
+    if base:url=urljoin(base.strip().replace('\\','/'),raw)
+    else:url=raw
     try:p=urlsplit(url.strip())
     except ValueError:return None
     if p.scheme.lower() not in ('http','https') or not p.hostname:return None
@@ -13,7 +16,7 @@ def normalize_url(url: str, base: str | None = None) -> str | None:
     if p.username or p.password:return None
     port=p.port
     netloc=host if port is None or (p.scheme.lower(),port) in (('http',80),('https',443)) else f'{host}:{port}'
-    path=p.path or '/'
+    path=(p.path or '/').replace('%5C','/').replace('%5c','/')
     query=urlencode([(k,v) for k,v in parse_qsl(p.query,keep_blank_values=True) if not (k.lower().startswith('utm_') or k.lower() in TRACKING)])
     return urlunsplit((p.scheme.lower(),netloc,path,query,''))
 

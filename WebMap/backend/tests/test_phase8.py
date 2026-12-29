@@ -50,6 +50,28 @@ class PhaseEightTests(unittest.TestCase):
         self.assertEqual(api.export_project_report(project['id'],request,'pdf').media_type,'application/pdf')
         self.assertEqual(api.export_project_report(project['id'],request,'docx').media_type,'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         self.assertEqual(api.export_project_csv(project['id'],request).media_type,'text/csv')
+        self.assertEqual(api._csv_cell('=CMD()'),"'=CMD()")
+        self.assertEqual(api._csv_cell('Normal grant'),'Normal grant')
+
+    def test_research_endpoints_and_document_file_type_filter(self):
+        request=self.request()
+        project=api.create_research_project({'name':'CSR & Funding'},request)
+        crawl=api.create_crawl(CrawlCreate(url='https://example.org',maxDepth=1,maxPages=5),request)
+        added=api.add_existing_website(project['id'],crawl['id'],request)
+        self.assertTrue(added['added'])
+        self.assertEqual(api.research_opportunities(request,crawl_ids=crawl['id'],limit=100,offset=0)['total'],0)
+        self.assertEqual(api.research_organisations(request,crawl_ids=crawl['id'])['total'],0)
+        self.assertEqual(api.combined_research_graph(request,crawl_ids=crawl['id'],limit=250)['website_count'],1)
+        with api.store.connect() as db:
+            d1=db.execute("INSERT INTO documents(crawl_id,url,filename,file_type,source_page,discovered_at,extraction_status) VALUES(?,?,?,?,?,?,?)",(crawl['id'],'https://example.org/a.pdf','a.pdf','pdf','https://example.org/','2026-12-01','complete')).lastrowid
+            d2=db.execute("INSERT INTO documents(crawl_id,url,filename,file_type,source_page,discovered_at,extraction_status) VALUES(?,?,?,?,?,?,?)",(crawl['id'],'https://example.org/b.txt','b.txt','txt','https://example.org/','2026-12-01','complete')).lastrowid
+            c1=db.execute("INSERT INTO document_content(document_id,content_type,text,page_number,source_url,extraction_method,created_at,dedupe_key) VALUES(?,?,?,?,?,?,?,?)",(d1,'paragraph','CSR grant funding notice',1,'https://example.org/a.pdf','pymupdf','2026-12-01','k1')).lastrowid
+            c2=db.execute("INSERT INTO document_content(document_id,content_type,text,page_number,source_url,extraction_method,created_at,dedupe_key) VALUES(?,?,?,?,?,?,?,?)",(d2,'paragraph','CSR grant funding notice',None,'https://example.org/b.txt','native','2026-12-01','k2')).lastrowid
+            db.execute("INSERT INTO document_search(document_id,content_id,crawl_id,content_type,location,title,body) VALUES(?,?,?,?,?,?,?)",(d1,c1,crawl['id'],'paragraph','page:1','a.pdf','CSR grant funding notice'))
+            db.execute("INSERT INTO document_search(document_id,content_id,crawl_id,content_type,location,title,body) VALUES(?,?,?,?,?,?,?)",(d2,c2,crawl['id'],'paragraph','document','b.txt','CSR grant funding notice'))
+        pdf_only=api.document_search(crawl['id'],q='CSR grant',file_type='pdf',limit=20,offset=0)['items']
+        self.assertEqual(len(pdf_only),1)
+        self.assertEqual(pdf_only[0]['file_type'],'pdf')
 
 
 

@@ -137,12 +137,13 @@ class GraphBuilder:
                     slide_node[key]=node;ref('slide',key,node)
                     edge(doc_node.get(s['document_id']),node,'CONTAINS','document_content',f'{s["document_id"]}:{s["slide_number"]}',s['document_url'],'slide_number','Extracted presentation content retains this slide number.')
                 tables=db.execute('SELECT dt.*,d.url document_url,d.file_type FROM document_tables dt JOIN documents d ON d.id=dt.document_id WHERE d.crawl_id=? ORDER BY dt.id',(crawl_id,)).fetchall()
+                sheet_id_by_key={(dict(r)['document_id'],dict(r)['sheet_name']):dict(r)['id'] for r in sheets}
                 for row in tables:
                     t=dict(row);parent=doc_node.get(t['document_id'])
                     if t.get('page_number'):parent=pdf_page_node.get(f'{t["document_id"]}:{t["page_number"]}',parent)
                     if t.get('sheet_name'):
-                        sh=db.execute('SELECT id FROM spreadsheet_sheets WHERE document_id=? AND sheet_name=?',(t['document_id'],t['sheet_name'])).fetchone()
-                        if sh:parent=sheet_node.get(sh['id'],parent)
+                        sid=sheet_id_by_key.get((t['document_id'],t['sheet_name']))
+                        if sid:parent=sheet_node.get(sid,parent)
                     label=t.get('caption') or 'Extracted table'
                     node=add_node('table',f'document_table:{t["id"]}',label,t['document_url'],parent,t['document_id'],None,None,{'document_id':t['document_id'],'page_number':t.get('page_number'),'sheet_name':t.get('sheet_name'),'slide_number':t.get('slide_number')})
                     ref('document_table',t['id'],node)
@@ -153,6 +154,7 @@ class GraphBuilder:
                 for opp in opportunities:
                     oid=opp['id'];node=add_node('opportunity',f'opportunity:{oid}',opp['title'],opp.get('source_url'),related=oid,description=opp.get('description'),status=opp['status'],metadata={'category':opp['category'],'subcategory':opp.get('subcategory'),'organisation':opp.get('organisation'),'deadline':opp.get('deadline_original'),'funding_amount':opp.get('funding_amount_original'),'confidence':opp.get('confidence'),'completeness':opp.get('completeness')})
                     opp_node[oid]=node;ref('opportunity',oid,node)
+                opp_by_id={o['id']:o for o in opportunities}
                 opp_sources=db.execute('SELECT * FROM opportunity_sources WHERE crawl_id=? ORDER BY id',(crawl_id,)).fetchall()
                 for row in opp_sources:
                     s=dict(row);source_node=None
@@ -162,7 +164,13 @@ class GraphBuilder:
                     if not source_node and s.get('document_content_id'):
                         dc=db.execute('SELECT * FROM document_content WHERE id=?',(s['document_content_id'],)).fetchone()
                         if dc:
-                            d=dict(dc);source_node=pdf_page_node.get(f'{d["document_id"]}:{d["page_number"]}') if d.get('page_number') else sheet_node.get(db.execute('SELECT id FROM spreadsheet_sheets WHERE document_id=? AND sheet_name=?',(d['document_id'],d.get('sheet_name'))).fetchone()['id']) if d.get('sheet_name') and db.execute('SELECT id FROM spreadsheet_sheets WHERE document_id=? AND sheet_name=?',(d['document_id'],d.get('sheet_name'))).fetchone() else slide_node.get(f'{d["document_id"]}:{d["slide_number"]}') if d.get('slide_number') else doc_node.get(d['document_id'])
+                            d=dict(dc)
+                            if d.get('page_number'):source_node=pdf_page_node.get(f'{d["document_id"]}:{d["page_number"]}')
+                            elif d.get('sheet_name'):
+                                sid=sheet_id_by_key.get((d['document_id'],d['sheet_name']))
+                                source_node=sheet_node.get(sid) if sid else doc_node.get(d['document_id'])
+                            elif d.get('slide_number'):source_node=slide_node.get(f'{d["document_id"]}:{d["slide_number"]}')
+                            else:source_node=doc_node.get(d['document_id'])
                     if not source_node and s.get('document_id'):source_node=doc_node.get(s['document_id'])
                     if not source_node:
                         pg=pages_by_url.get(s.get('parent_page_url'));source_node=page_node.get(pg['id']) if pg else None
@@ -181,15 +189,15 @@ class GraphBuilder:
                         if dc:
                             d=dict(dc);source_node=pdf_page_node.get(f'{d["document_id"]}:{d["page_number"]}') if d.get('page_number') else slide_node.get(f'{d["document_id"]}:{d["slide_number"]}') if d.get('slide_number') else doc_node.get(d['document_id'])
                             if d.get('sheet_name'):
-                                sh=db.execute('SELECT id FROM spreadsheet_sheets WHERE document_id=? AND sheet_name=?',(d['document_id'],d['sheet_name'])).fetchone()
-                                if sh:source_node=sheet_node.get(sh['id'],source_node)
+                                sid=sheet_id_by_key.get((d['document_id'],d['sheet_name']))
+                                if sid:source_node=sheet_node.get(sid,source_node)
                     if not source_node:
                         pg=pages_by_url.get(e.get('parent_page_url'));source_node=page_node.get(pg['id']) if pg else None
                     edge(node,source_node,'EXTRACTED_FROM','opportunity_evidence',eid,e.get('source_url'),'evidence_source_reference','The evidence record keeps the source URL and extracted content reference.')
                 org_evidence=db.execute("SELECT e.*,s.source_url,s.opportunity_id FROM opportunity_evidence e JOIN opportunity_sources s ON s.id=e.source_id WHERE s.crawl_id=? AND e.field_name='organisation' ORDER BY e.id",(crawl_id,)).fetchall()
                 org_nodes={}
                 for row in org_evidence:
-                    e=dict(row);opp=next((o for o in opportunities if o['id']==e['opportunity_id']),None)
+                    e=dict(row);opp=opp_by_id.get(e['opportunity_id'])
                     if not opp or not opp.get('organisation'):continue
                     name=' '.join(opp['organisation'].casefold().split());node=org_nodes.get(name)
                     if not node:
@@ -200,7 +208,10 @@ class GraphBuilder:
                 db.execute('DELETE FROM graph_nodes WHERE crawl_id=?',(crawl_id,))
                 for node in nodes:
                     db.execute('INSERT INTO graph_nodes(id,crawl_id,node_type,label,source_url,parent_id,related_entity_id,description,content_ref_type,content_ref_id,status,metadata_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',tuple(node[k] for k in ('id','crawl_id','node_type','label','source_url','parent_id','related_entity_id','description','content_ref_type','content_ref_id','status','metadata_json','updated_at')))
-                    db.execute('INSERT INTO graph_node_search(node_id,crawl_id,node_type,label,body) VALUES(?,?,?,?,?)',(node['id'],crawl_id,node['node_type'],node['label'],(node.get('description') or '')+' '+node.get('source_url','')))
+                    meta=_json(node.get('metadata_json'))
+                    extra=' '.join(str(meta.get(k) or '') for k in ('organisation','category','subcategory','filename','section_heading'))
+                    body=' '.join(part for part in (node.get('description') or '',node.get('source_url') or '',extra) if part)
+                    db.execute('INSERT INTO graph_node_search(node_id,crawl_id,node_type,label,body) VALUES(?,?,?,?,?)',(node['id'],crawl_id,node['node_type'],node['label'],body))
                 for item in edges:
                     db.execute('INSERT INTO graph_edges(crawl_id,source_node_id,target_node_id,edge_type,origin_type,origin_id,relationship_method,source_url,explanation,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(item['crawl_id'],item['source_node_id'],item['target_node_id'],item['edge_type'],item['origin_type'],item['origin_id'],item['relationship_method'],item['source_url'],item['explanation'],item['created_at']))
                 db.execute('UPDATE graph_generation_runs SET status="complete",finished_at=?,node_count=?,edge_count=?,error=NULL WHERE id=?',(timestamp(),len(nodes),len(edges),run_id))
@@ -297,7 +308,7 @@ def initial_graph(store,crawl_id,view='hierarchy',limit=150,node_type=None,edge_
             if result:
                 collected.update(n['id'] for n in result['nodes']);edges.extend(result['edges'])
     elif view=='relationships':
-        result=neighborhood(store,crawl_id,root_id,1,node_type=node_type,edge_type=edge_type,limit=limit)
+        result=neighborhood(store,crawl_id,root_id,2,node_type=node_type,edge_type=edge_type,limit=limit)
         collected={n['id'] for n in result['nodes']} if result else {root_id};edges=result['edges'] if result else []
         with store.connect() as db:
             extra=db.execute('SELECT id FROM graph_nodes WHERE crawl_id=? AND node_type IN ("opportunity","organisation") ORDER BY node_type,label LIMIT ?',(crawl_id,max(1,limit-len(collected)))).fetchall()
@@ -305,7 +316,7 @@ def initial_graph(store,crawl_id,view='hierarchy',limit=150,node_type=None,edge_
             expansion=neighborhood(store,crawl_id,row['id'],1,node_type=node_type,edge_type=edge_type,limit=max(1,limit-len(collected)))
             if expansion:collected.update(n['id'] for n in expansion['nodes']);edges.extend(expansion['edges'])
     else:
-        expansion=neighborhood(store,crawl_id,root_id,1,node_type=node_type,edge_type=edge_type,limit=limit)
+        expansion=neighborhood(store,crawl_id,root_id,2,node_type=node_type,edge_type=edge_type,limit=limit)
         collected={n['id'] for n in expansion['nodes']} if expansion else {root_id};edges=expansion['edges'] if expansion else []
         edges=[e for e in edges if e['edge_type'] in ('PARENT_OF','CONTAINS')]
     with store.connect() as db:

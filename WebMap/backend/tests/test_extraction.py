@@ -33,6 +33,14 @@ class ExtractionTests(unittest.TestCase):
         self.assertTrue(any(item['type']=='date' for item in items));self.assertTrue(any(item['type']=='address' for item in items))
         self.assertEqual(next(item for item in items if item['dom_id']=='agri')['anchor'],'https://example.org/schemes#agri')
 
+    def test_unsafe_links_and_quote_ids_are_handled_safely(self):
+        tricky=b'<html><body><h2 id="a&quot;b">Section</h2><button role="tab" aria-controls="p&quot;1">Tab</button><div id="p&quot;1">Panel content</div><a href="javascript:alert(1)">Bad link</a><a href="https://example.org/ok">Good link</a></body></html>'
+        result=HtmlExtractor().parse(tricky,'https://example.org/','Safe')
+        links=[item.get('original_link') for item in result['items'] if item.get('original_link')]
+        self.assertIn('https://example.org/ok',links)
+        self.assertFalse(any(link.lower().startswith('javascript:') for link in links))
+        self.assertTrue(any(item['type']=='tab' and 'Panel content' in item['data']['content'] for item in result['items']))
+
     def test_persisted_content_source_search_and_status(self):
         with tempfile.TemporaryDirectory() as folder:
             store=Store(Path(folder)/'extract.sqlite3');store.create_crawl('crawl','https://example.org/schemes','example.org',{'maxPages':10})

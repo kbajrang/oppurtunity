@@ -21,8 +21,12 @@ def render(url):
         page=context.new_page()
         page.set_default_timeout(1500)
         def protect(route):
-            host=urlsplit(route.request.url).hostname
+            parsed=urlsplit(route.request.url);host=parsed.hostname;scheme=parsed.scheme.lower()
             if route.request.resource_type in ('image','media','font'):
+                route.abort();return
+            if scheme not in ('http','https','about'):
+                route.abort();return
+            if scheme in ('http','https') and not host:
                 route.abort();return
             if host and os.environ.get('WEBMAP_TEST_ALLOW_PRIVATE_HOSTS')!='1':
                 try:addresses={entry[4][0] for entry in socket.getaddrinfo(host,None)}

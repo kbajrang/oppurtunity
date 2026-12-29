@@ -28,9 +28,13 @@ async def lifespan(app:FastAPI):
     store.init()
     global _public_user_id
     with store.connect() as db:
-        db.execute("INSERT OR IGNORE INTO users(email,password_hash,created_at) VALUES('public@webmap.local','disabled',?)",(datetime.now(timezone.utc).isoformat(),))
+        now=datetime.now(timezone.utc).isoformat()
+        db.execute("INSERT OR IGNORE INTO users(email,password_hash,created_at) VALUES('public@webmap.local','disabled',?)",(now,))
         _public_user_id=db.execute("SELECT id FROM users WHERE email='public@webmap.local'").fetchone()['id']
         db.execute('UPDATE research_projects SET owner_user_id=?',(_public_user_id,))
+        db.execute("UPDATE opportunity_extraction_runs SET status='failed',finished_at=?,last_error='Interrupted by server restart; please re-run.' WHERE status='running'",(now,))
+        db.execute("UPDATE graph_generation_runs SET status='failed',finished_at=?,error='Interrupted by server restart; please rebuild.' WHERE status='running'",(now,))
+    scheduler.recover_incomplete()
     yield
 
 app=FastAPI(title='WebMap Crawler API',version='0.3.0',lifespan=lifespan)
@@ -48,6 +52,15 @@ def get_crawl_or_404(crawl_id):
 
 @app.get('/api/health')
 def health():return {'status':'ok','service':'webmap-crawler'}
+
+def _owned_crawl(crawl_id:str,user_id:Optional[int]=None)->bool:
+    # Shared public workspace: any stored crawl is accessible by the workspace owner.
+    with store.connect() as db:
+        return db.execute('SELECT 1 FROM crawls WHERE id=?',(crawl_id,)).fetchone() is not None
+
+def _csv_cell(value):
+    text='' if value is None else str(value)
+    return "'"+text if text[:1] in ('=','+','-','@','\t','\r') else text
 
 def _project_or_404(project_id:int, user_id:int):
     with store.connect() as db:row=db.execute('SELECT * FROM research_projects WHERE id=? AND owner_user_id=?',(project_id,user_id)).fetchone()
@@ -142,7 +155,9 @@ def research_search(request:Request,crawl_ids:str=Query(min_length=1),q:str=Quer
                     doc=db.execute('SELECT d.url,d.filename,d.source_page,d.file_type FROM documents d WHERE d.id=?',(r['document_id'],)).fetchone();url=doc['url'] if doc else r['start_url'];title=(r['title'] or doc['filename']) if doc else r['start_url'];location=r['location'] or ''
                     if document_type and (not doc or doc['file_type'].casefold()!=document_type.casefold()):continue
                 rows.append({'kind':source_kind,'crawl_id':r['crawl_id'],'website':r['domain'],'title':title,'content_type':r['content_type'],'text':r['body'],'heading':r['heading'] if source_kind=='html' else None,'location':location,'source_url':url})
-        opps=db.execute(f'SELECT s.*,c.start_url,c.domain FROM opportunity_search s JOIN crawls c ON c.id=s.crawl_id WHERE opportunity_search MATCH ? AND s.crawl_id IN ({marks}) ORDER BY bm25(opportunity_search) LIMIT 500',(match,*ids)).fetchall()
+        try:
+            opps=db.execute(f'SELECT s.*,c.start_url,c.domain FROM opportunity_search s JOIN crawls c ON c.id=s.crawl_id WHERE opportunity_search MATCH ? AND s.crawl_id IN ({marks}) ORDER BY bm25(opportunity_search) LIMIT 500',(match,*ids)).fetchall()
+        except Exception:opps=[]
         for r in opps:
             if category and r['category']!=category:continue
             if status and r['status']!=status:continue
@@ -159,7 +174,6 @@ def research_search(request:Request,crawl_ids:str=Query(min_length=1),q:str=Quer
 @app.get('/api/research/opportunities')
 def research_opportunities(request:Request,crawl_ids:str=Query(min_length=1),category:Optional[str]=None,status:Optional[str]=None,organisation:Optional[str]=None,deadline_after:Optional[str]=None,deadline_before:Optional[str]=None,min_funding:Optional[float]=None,max_funding:Optional[float]=None,geographic_coverage:Optional[str]=None,document_type:Optional[str]=None,sort:str='recent',limit:int=Query(100,ge=1,le=500),offset:int=Query(0,ge=0)):
     uid=_user_id(request)
-    if not uid:raise HTTPException(401,'Sign in to view research opportunities.')
     ids=_crawl_ids_arg(crawl_ids,uid);where=['o.crawl_id IN ('+','.join('?' for _ in ids)+')'];params=list(ids)
     for col,val in (('o.category',category),('o.status',status)):
         if val:where.append(col+'=?');params.append(val)
@@ -181,7 +195,6 @@ def research_opportunities(request:Request,crawl_ids:str=Query(min_length=1),cat
 @app.get('/api/research/organisations')
 def research_organisations(request:Request,crawl_ids:str=Query(min_length=1),q:Optional[str]=None):
     uid=_user_id(request)
-    if not uid:raise HTTPException(401,'Sign in to view organisations.')
     ids=_crawl_ids_arg(crawl_ids,uid);marks=','.join('?' for _ in ids)
     with store.connect() as db:
         rows=db.execute(f'SELECT o.organisation,COUNT(DISTINCT o.id) programme_count,COUNT(DISTINCT s.id) source_count,GROUP_CONCAT(DISTINCT c.domain) websites FROM opportunities o JOIN crawls c ON c.id=o.crawl_id LEFT JOIN opportunity_sources s ON s.opportunity_id=o.id WHERE o.crawl_id IN ({marks}) AND o.organisation IS NOT NULL AND TRIM(o.organisation)<>"" GROUP BY o.organisation COLLATE NOCASE ORDER BY o.organisation',tuple(ids)).fetchall()
@@ -194,7 +207,6 @@ def research_organisations(request:Request,crawl_ids:str=Query(min_length=1),q:O
 @app.post('/api/research/opportunities/compare')
 def compare_research_opportunities(payload:dict,request:Request):
     uid=_user_id(request);ids=payload.get('opportunity_ids',[])
-    if not uid:raise HTTPException(401,'Sign in to compare opportunities.')
     if not isinstance(ids,list) or not 2<=len(ids)<=6:raise HTTPException(422,'Select between 2 and 6 opportunities.')
     output=[]
     with store.connect() as db:
@@ -209,13 +221,13 @@ def compare_research_opportunities(payload:dict,request:Request):
 @app.get('/api/research/projects/{project_id}/export.csv')
 def export_project_csv(project_id:int,request:Request):
     _project_or_404(project_id,_user_id(request))
-    with store.connect() as db:rows=db.execute('SELECT o.*,c.domain FROM research_project_crawls pc JOIN opportunities o ON o.crawl_id=pc.crawl_id JOIN crawls c ON c.id=o.crawl_id WHERE pc.project_id=? ORDER BY c.domain,o.title',(project_id,)).fetchall()
     output=io.StringIO();writer=csv.writer(output);writer.writerow(['title','website','organisation','category','funding','eligibility','geography','beneficiaries','application','required_documents','deadline','duration','status','evidence','source_url','source_location'])
     with store.connect() as db:
+        rows=db.execute('SELECT o.*,c.domain FROM research_project_crawls pc JOIN opportunities o ON o.crawl_id=pc.crawl_id JOIN crawls c ON c.id=o.crawl_id WHERE pc.project_id=? ORDER BY c.domain,o.title',(project_id,)).fetchall()
         for row in rows:
             src=db.execute('SELECT source_url,source_location FROM opportunity_sources WHERE opportunity_id=? ORDER BY id LIMIT 1',(row['id'],)).fetchone()
             evidence=' | '.join(r['evidence_text'] for r in db.execute('SELECT evidence_text FROM opportunity_evidence WHERE opportunity_id=? ORDER BY id LIMIT 5',(row['id'],)).fetchall())
-            writer.writerow([row['title'],row['domain'],row['organisation'],row['category'],row['funding_amount_original'],row['eligibility'],row['geographic_coverage'],row['target_beneficiaries'],row['application_process'],row['required_documents_json'],row['deadline_original'],row['programme_duration'],row['status'],evidence,src['source_url'] if src else '',src['source_location'] if src else ''])
+            writer.writerow([_csv_cell(v) for v in (row['title'],row['domain'],row['organisation'],row['category'],row['funding_amount_original'],row['eligibility'],row['geographic_coverage'],row['target_beneficiaries'],row['application_process'],row['required_documents_json'],row['deadline_original'],row['programme_duration'],row['status'],evidence,src['source_url'] if src else '',src['source_location'] if src else '')])
     return StreamingResponse(iter([output.getvalue()]),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="webmap-project-{project_id}.csv"'})
 
 def _project_report(project_id:int,uid:int):
@@ -254,21 +266,22 @@ def export_project_report(project_id:int,request:Request,format:str=Query('pdf',
             elif line:report.add_paragraph(line)
         stream=io.BytesIO();report.save(stream);stream.seek(0)
         return StreamingResponse(stream,media_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',headers={'Content-Disposition':f'attachment; filename="webmap-project-{project_id}.docx"'})
-    import fitz
-    pdf=fitz.open();page=pdf.new_page();y=50
-    for line in lines:
-        if y>790:page=pdf.new_page();y=50
-        rect=fitz.Rect(48,y,560,y+36);height=page.insert_textbox(rect,line or ' ',fontsize=11,fontname='helv',lineheight=1.2)
-        if height<0:
-            page=pdf.new_page();y=50;page.insert_textbox(fitz.Rect(48,y,560,y+80),line,fontsize=10,fontname='helv');y+=60
-        else:y+=max(20,42-height)
+    import fitz, textwrap
+    pdf=fitz.open();page=pdf.new_page();y=48;font_size=10;line_step=14;max_y=792
+    for raw_line in lines:
+        safe=raw_line.replace('₹','Rs. ').replace('•','- ').replace('—','--')
+        wrapped=textwrap.wrap(safe,width=92,replace_whitespace=False,drop_whitespace=False) or ['']
+        for segment in wrapped:
+            if y+line_step>max_y:page=pdf.new_page();y=48
+            page.insert_text((48,y),segment,fontsize=font_size,fontname='helv')
+            y+=line_step
+        y+=4
     stream=io.BytesIO(pdf.tobytes());pdf.close()
     return StreamingResponse(stream,media_type='application/pdf',headers={'Content-Disposition':f'attachment; filename="webmap-project-{project_id}.pdf"'})
 
 @app.get('/api/research/graph')
 def combined_research_graph(request:Request,crawl_ids:str=Query(min_length=1),view:str='relationships',limit:int=Query(250,ge=1,le=500),node_type:Optional[str]=None,edge_type:Optional[str]=None):
     uid=_user_id(request)
-    if not uid:raise HTTPException(401,'Sign in to view research maps.')
     ids=_crawl_ids_arg(crawl_ids,uid)
     if view not in ('hierarchy','relationships','opportunities'):raise HTTPException(422,'Unknown graph view.')
     nodes=[];edges=[];remaining=limit
@@ -380,8 +393,11 @@ def document_download(document_id:int,inline:bool=False):
     path=Path(row['storage_path']).resolve()
     storage_root=document_storage_path(store.path)
     if storage_root not in path.parents or not path.is_file():raise HTTPException(404,'Managed document file is unavailable.')
-    digest=hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest!=row['sha256']:raise HTTPException(409,'Stored document integrity check failed.')
+    hasher=hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(65536), b''):
+            hasher.update(chunk)
+    if hasher.hexdigest()!=row['sha256']:raise HTTPException(409,'Stored document integrity check failed.')
     return FileResponse(path,media_type=item.get('mime_type') or 'application/octet-stream',filename=item['filename'],content_disposition_type='inline' if inline else 'attachment')
 
 @app.get('/api/crawls/{crawl_id}/document-extraction-status')
@@ -394,13 +410,15 @@ def document_extraction_status(crawl_id:str):
     return {'total':sum(counts.values()),'discovered':counts.get('discovered',0),'processing':counts.get('processing',0),'complete':counts.get('complete',0),'duplicate':counts.get('duplicate',0),'failed':counts.get('failed',0),'unsupported':counts.get('unsupported',0),'ocr_pages':ocr,'counts':counts}
 
 @app.get('/api/crawls/{crawl_id}/documents/search')
-def document_search(crawl_id:str,q:str=Query(min_length=1,max_length=200),limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0)):
+def document_search(crawl_id:str,q:str=Query(min_length=1,max_length=200),file_type:Optional[str]=None,limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0)):
     get_crawl_or_404(crawl_id)
     terms=[x for x in __import__('re').findall(r'[\w@.+-]+',q) if x]
     if not terms:return {'query':q,'items':[],'limit':limit,'offset':offset}
     match=' AND '.join('"'+x.replace('"','""')+'"*' for x in terms)
+    extra_sql=' AND LOWER(d.file_type)=LOWER(?)' if file_type else ''
+    params=(match,crawl_id,file_type,limit,offset) if file_type else (match,crawl_id,limit,offset)
     try:
-        with store.connect() as db:rows=db.execute('SELECT c.*,d.filename,d.url AS document_url,d.source_page,m.title AS document_title,bm25(document_search) rank FROM document_search s JOIN document_content c ON c.id=CAST(s.content_id AS INTEGER) JOIN documents d ON d.id=c.document_id LEFT JOIN document_metadata m ON m.document_id=d.id WHERE document_search MATCH ? AND s.crawl_id=? ORDER BY rank LIMIT ? OFFSET ?',(match,crawl_id,limit,offset)).fetchall()
+        with store.connect() as db:rows=db.execute('SELECT c.*,d.filename,d.file_type,d.url AS document_url,d.source_page,m.title AS document_title,bm25(document_search) rank FROM document_search s JOIN document_content c ON c.id=CAST(s.content_id AS INTEGER) JOIN documents d ON d.id=c.document_id LEFT JOIN document_metadata m ON m.document_id=d.id WHERE document_search MATCH ? AND s.crawl_id=?'+extra_sql+' ORDER BY rank LIMIT ? OFFSET ?',params).fetchall()
     except Exception as exc:raise HTTPException(400,f'Invalid search query: {exc}')
     return {'query':q,'items':[dict(r) for r in rows],'limit':limit,'offset':offset}
 

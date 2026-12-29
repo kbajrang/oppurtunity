@@ -1,41 +1,44 @@
-# WebMap deployment guide
+# Running and deploying WebMap
 
-## Run locally in containers
+## Recommended: run it on your own computer (free, private)
 
 ```sh
-docker compose up --build
+git clone <repository-url>
+cd <repository-folder>
+docker compose up -d --build
 ```
 
-Open `http://localhost:8080`. No login is required. SQLite and managed documents persist in the `webmap-data` named volume. Keep the volume when stopping services. Avoid `docker compose down -v` unless you intend to erase local data.
+Open `http://localhost:8080`. Data is kept in the `webmap-data` Docker volume. The app only listens on `127.0.0.1`, so nobody else on your network can reach it. Keep the volume when stopping: use `docker compose down`, not `docker compose down -v` (that erases your data).
 
-## Frontend on Vercel
+Update after pulling new code with `docker compose up -d --build`.
 
-Set the project root to `WebMap`, build command to `npm run build`, output directory to `dist`, and `VITE_API_BASE_URL` to the backend public origin plus `/api`. The `vercel.json` rewrite supports client-side routes. Do not put backend secrets in frontend variables.
+## Hosting it online for free
 
-## Backend hosting
+WebMap needs an always-on backend with a persistent disk, a headless browser and Tesseract, which most free web hosts (512 MB RAM, sleeping, no disk) cannot provide. Options:
 
-Run the backend container as one always-running service with persistent storage mounted at `/data`. Configure:
+- **Oracle Cloud Always Free VM** (ARM, up to 24 GB RAM, persistent disk): install Docker, clone the repository and run the same `docker compose` command. Put it behind a login or VPN (see below).
+- **Your own computer or a spare machine**, optionally exposed with a private tunnel such as Tailscale, for personal remote access.
 
-- `WEBMAP_ENV=production`
-- `WEBMAP_DB_PATH=/data/webmap.sqlite3`
-- `WEBMAP_DOCUMENT_STORAGE=/data/document_storage`
-- `WEBMAP_CORS_ORIGINS=https://<exact-vercel-origin>`
-- `PORT=8000` if required by the hosting provider
+Frontend-only hosts (Vercel, Netlify, GitHub Pages) can serve the built UI, but it still needs a reachable backend; set `VITE_API_BASE_URL` to the backend origin plus `/api` and `WEBMAP_CORS_ORIGINS` to the frontend origin.
 
-No account, password, session secret, or cookie variables are needed. `GET /api/health` is the health check. This version has no authentication: all visitors can access the same shared workspace and its crawls, documents, opportunities, and research projects. Do not put private or sensitive material in this deployment.
+## Privacy warning
 
-## Data backups
+There is no login. Every visitor to a hosted instance sees every crawl, document and result stored on it, and can start crawls. Do not host a public instance with private data. Add authentication (for example an Nginx basic-auth or an identity-aware proxy) before exposing it to the internet.
 
-Back up `/data/webmap.sqlite3` and `/data/document_storage` together. Stop the backend before copying SQLite files, or use SQLite’s online backup API. Test restoration in a separate environment.
+## Configuration
 
-## Known production limits
+See `.env.example`. Main variables: `WEBMAP_DB_PATH`, `WEBMAP_DOCUMENT_STORAGE`, `WEBMAP_CORS_ORIGINS`, `WEBMAP_REQUEST_DELAY`, `WEBMAP_CONCURRENT_REQUESTS`, `WEBMAP_REQUEST_TIMEOUT`, `WEBMAP_MAX_DOWNLOAD_BYTES`, `WEBMAP_MAX_RETRIES`.
 
-- SQLite is single-instance only; keep one backend replica.
-- Document storage is local to the persistent volume; no S3 adapter is included.
-- Crawl subprocesses persist on the mounted disk, while graph and opportunity discovery use in-process background tasks.
-- The shared workspace is public and has no per-user access control.
-- Combined maps use source-backed per-crawl relationships and do not infer cross-site links.
+## Backups
 
-## Local checks
+Back up `/data/webmap.sqlite3` and `/data/document_storage` together. Stop the backend before copying the SQLite files.
 
-Run the frontend with `npm run dev` and the backend with `uvicorn backend.app.main:app --reload --port 8000`. Run backend tests with `.venv/bin/python -m unittest discover -s backend/tests -v`, and the frontend production build with `npm run build`.
+## Limits
+
+- SQLite means one backend instance only.
+- Documents are stored on local disk; there is no object-storage adapter.
+- Graph and discovery run as in-process background tasks.
+
+## Local development
+
+Frontend: `npm run dev`. Backend: `uvicorn backend.app.main:app --reload --port 8000`. Tests: `.venv/bin/python -m unittest discover -s backend/tests -v`. Frontend check: `npm run build`.

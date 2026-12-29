@@ -39,8 +39,17 @@ class CrawlerUnitTests(unittest.TestCase):
     def test_normalization_fragments_tracking_and_internal_scope(self):
         self.assertEqual(normalize_url('HTTPS://Example.org/a#section'),'https://example.org/a')
         self.assertEqual(normalize_url('https://example.org/?utm_source=x&a=1'),'https://example.org/?a=1')
+        self.assertEqual(normalize_url('assets\\img\\scheme\\grant.pdf','https://example.org/'),'https://example.org/assets/img/scheme/grant.pdf')
+        self.assertEqual(normalize_url('https://example.org/assets%5Cimg%5Cgrant.pdf'),'https://example.org/assets/img/grant.pdf')
+        self.assertEqual(normalize_url(' https://example.org/info ','https://example.org/'),'https://example.org/info')
         self.assertTrue(is_internal('https://sub.example.org/a','example.org',True))
         self.assertFalse(is_internal('https://example.net/a','example.org',True))
+    def test_html_links_are_not_intercepted_as_documents(self):
+        from backend.app.crawler.spider import DOC_TYPES, PROCESSABLE_DOC_TYPES
+        self.assertNotIn('html',DOC_TYPES)
+        self.assertNotIn('htm',DOC_TYPES)
+        self.assertNotIn('html',PROCESSABLE_DOC_TYPES)
+        self.assertIn('pdf',DOC_TYPES)
     def test_robots_sitemap_declarations(self):
         text='Sitemap: https://example.org/sitemap.xml\nSitemap: https://example.org/sitemap.xml'
         self.assertEqual(RobotsPolicy.sitemap_urls(text,'https://example.org/robots.txt'),['https://example.org/sitemap.xml'])

@@ -96,17 +96,22 @@ def iter_html_groups(store,crawl_id):
                 if item['content_type']=='table':group['has_table']=True
                 if item.get('original_link'):group['links'].append({'url':item['original_link'],'text':text})
                 group['links'].extend(_links(data))
+            inline_links_by_container={}
+            for row in rows:
+                link_item=dict(row)
+                if link_item.get('content_type')!='inline_link' or not link_item.get('original_link'):continue
+                selector=str(link_item.get('selector') or '')
+                if '/' in selector:
+                    container=selector.rsplit('/',1)[0]
+                    inline_links_by_container.setdefault(container,[]).append({'url':link_item['original_link'],'text':link_item.get('content_text') or '','content_id':link_item.get('id')})
             for group in groups.values():
                 group['text']='\n'.join(item['text'] for item in group['records'] if item['text'])
                 group['source_anchor']=next((r.get('source_anchor') for r in group['records'] if r.get('source_anchor')),None)
                 # Associate separately stored anchors only when their DOM
                 # container matches this section, avoiding cross-program links.
-                containers={str(record.get('selector') or '').rsplit('/',1)[0] for record in group['records'] if record.get('selector')}
-                for link_row in rows:
-                    link_item=dict(link_row)
-                    if link_item.get('content_type')!='inline_link' or not link_item.get('original_link'):continue
-                    if str(link_item.get('selector') or '').rsplit('/',1)[0] in containers:
-                        link={'url':link_item['original_link'],'text':link_item.get('content_text') or '','content_id':link_item.get('id')}
+                containers={str(record.get('selector') or '').rsplit('/',1)[0] for record in group['records'] if record.get('selector') and '/' in str(record.get('selector'))}
+                for container in containers:
+                    for link in inline_links_by_container.get(container,()):
                         if link not in group['links']:group['links'].append(link)
                 group['source_key']=f'html:{page_id}:{normalize(group["section_heading"])}'
                 if group['text'].strip():yield group
@@ -210,13 +215,52 @@ def _upsert_opportunity(db,crawl_id,run_id,candidate):
     fields=(candidate['title'],candidate['category'],candidate.get('subcategory'),candidate.get('organisation'),candidate.get('description'),candidate.get('funding_amount_original'),candidate.get('funding_amount_value'),candidate.get('funding_amount_max_value'),candidate.get('funding_amount_range_original'),candidate.get('currency'),candidate.get('eligibility'),candidate.get('geographic_coverage'),candidate.get('target_beneficiaries'),candidate.get('application_process'),json.dumps(candidate.get('required_documents',[]),ensure_ascii=False),candidate.get('application_start_date'),candidate.get('deadline_original'),candidate.get('deadline_date'),candidate.get('programme_duration'),candidate.get('contact_email'),candidate.get('contact_phone'),candidate.get('application_url'),candidate['status'],candidate['confidence'],candidate['completeness'],candidate['explanation'],json.dumps(candidate['matched_keywords'],ensure_ascii=False),json.dumps(candidate['rule_ids']),timestamp(),timestamp(),run_id)
     if row:
         opp_id=row['id'];previous=row['status']
-        # Keep the more complete extraction while retaining all sources and evidence.
+        # Preserve non-empty facts from earlier pages/sources when merging duplicates,
+        # rather than wiping a stored amount, deadline, or eligibility with None.
         replace=candidate['completeness']>=row['completeness'] or candidate['status']!=previous
+        def pick(key,val):
+            return val if val not in (None,'','[]') else row[key]
         if replace:
             new_status=candidate['status'] if previous in (candidate['status'],'Unknown','Needs verification') else 'Needs verification' if previous!='Historical' else previous
-            db.execute('UPDATE opportunities SET title=?,category=?,subcategory=?,organisation=?,description=?,funding_amount_original=?,funding_amount_value=?,funding_amount_max_value=?,funding_amount_range_original=?,currency=?,eligibility=?,geographic_coverage=?,target_beneficiaries=?,application_process=?,required_documents_json=?,application_start_date=?,deadline_original=?,deadline_date=?,programme_duration=?,contact_email=?,contact_phone=?,application_url=?,status=?,confidence=?,completeness=?,explanation=?,matched_keywords_json=?,rule_ids_json=?,last_discovered_at=?,last_updated_at=?,last_run_id=? WHERE id=?',(*fields[:22],new_status,*fields[23:],opp_id))
+            merged_req_docs=candidate.get('required_documents') or json.loads(row['required_documents_json'] or '[]')
+            merged_kw=list(dict.fromkeys(json.loads(row['matched_keywords_json'] or '[]')+candidate['matched_keywords']))
+            merged_rules=list(dict.fromkeys(json.loads(row['rule_ids_json'] or '[]')+candidate['rule_ids']))
+            merged_fields=(
+                pick('title',candidate['title']),
+                row['category'] if row['completeness']>candidate['completeness'] else candidate['category'],
+                pick('subcategory',candidate.get('subcategory')),
+                pick('organisation',candidate.get('organisation')),
+                pick('description',candidate.get('description')),
+                pick('funding_amount_original',candidate.get('funding_amount_original')),
+                pick('funding_amount_value',candidate.get('funding_amount_value')),
+                pick('funding_amount_max_value',candidate.get('funding_amount_max_value')),
+                pick('funding_amount_range_original',candidate.get('funding_amount_range_original')),
+                pick('currency',candidate.get('currency')),
+                pick('eligibility',candidate.get('eligibility')),
+                pick('geographic_coverage',candidate.get('geographic_coverage')),
+                pick('target_beneficiaries',candidate.get('target_beneficiaries')),
+                pick('application_process',candidate.get('application_process')),
+                json.dumps(merged_req_docs,ensure_ascii=False),
+                pick('application_start_date',candidate.get('application_start_date')),
+                pick('deadline_original',candidate.get('deadline_original')),
+                pick('deadline_date',candidate.get('deadline_date')),
+                pick('programme_duration',candidate.get('programme_duration')),
+                pick('contact_email',candidate.get('contact_email')),
+                pick('contact_phone',candidate.get('contact_phone')),
+                pick('application_url',candidate.get('application_url')),
+                new_status,
+                max(candidate['confidence'],row['confidence']),
+                max(candidate['completeness'],row['completeness']),
+                candidate['explanation'] if candidate['completeness']>=row['completeness'] else row['explanation'],
+                json.dumps(merged_kw,ensure_ascii=False),
+                json.dumps(merged_rules),
+                timestamp(),timestamp(),run_id
+            )
+            db.execute('UPDATE opportunities SET title=?,category=?,subcategory=?,organisation=?,description=?,funding_amount_original=?,funding_amount_value=?,funding_amount_max_value=?,funding_amount_range_original=?,currency=?,eligibility=?,geographic_coverage=?,target_beneficiaries=?,application_process=?,required_documents_json=?,application_start_date=?,deadline_original=?,deadline_date=?,programme_duration=?,contact_email=?,contact_phone=?,application_url=?,status=?,confidence=?,completeness=?,explanation=?,matched_keywords_json=?,rule_ids_json=?,last_discovered_at=?,last_updated_at=?,last_run_id=? WHERE id=?',(*merged_fields,opp_id))
             if new_status!=previous:db.execute('INSERT INTO opportunity_status_history(opportunity_id,previous_status,status,evidence,run_id,changed_at) VALUES(?,?,?,?,?,?)',(opp_id,previous,new_status,candidate['status_evidence'] or 'No explicit current-availability evidence was extracted.',run_id,timestamp()))
-        else:db.execute('UPDATE opportunities SET last_discovered_at=?,last_run_id=? WHERE id=?',(timestamp(),run_id,opp_id))
+        else:
+            # Still fill in any previously missing key fields from this source.
+            db.execute('UPDATE opportunities SET funding_amount_original=COALESCE(funding_amount_original,?),funding_amount_value=COALESCE(funding_amount_value,?),funding_amount_max_value=COALESCE(funding_amount_max_value,?),funding_amount_range_original=COALESCE(funding_amount_range_original,?),currency=COALESCE(currency,?),deadline_original=COALESCE(deadline_original,?),deadline_date=COALESCE(deadline_date,?),application_start_date=COALESCE(application_start_date,?),organisation=COALESCE(organisation,?),eligibility=COALESCE(eligibility,?),application_url=COALESCE(application_url,?),last_discovered_at=?,last_run_id=? WHERE id=?',(candidate.get('funding_amount_original'),candidate.get('funding_amount_value'),candidate.get('funding_amount_max_value'),candidate.get('funding_amount_range_original'),candidate.get('currency'),candidate.get('deadline_original'),candidate.get('deadline_date'),candidate.get('application_start_date'),candidate.get('organisation'),candidate.get('eligibility'),candidate.get('application_url'),timestamp(),run_id,opp_id))
         return opp_id
     now=timestamp()
     cur=db.execute('INSERT INTO opportunities(crawl_id,canonical_key,title,category,subcategory,organisation,description,funding_amount_original,funding_amount_value,funding_amount_max_value,funding_amount_range_original,currency,eligibility,geographic_coverage,target_beneficiaries,application_process,required_documents_json,application_start_date,deadline_original,deadline_date,programme_duration,contact_email,contact_phone,application_url,status,confidence,completeness,explanation,matched_keywords_json,rule_ids_json,first_discovered_at,last_discovered_at,last_updated_at,last_run_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',(crawl_id,canonical,*fields[:28],now,now,now,run_id))
