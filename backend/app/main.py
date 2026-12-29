@@ -50,6 +50,9 @@ def get_crawl_or_404(crawl_id):
     if not crawl:raise HTTPException(404,'Crawl not found')
     return crawl
 
+@app.get('/')
+def root():return {'status':'ok','service':'webmap-crawler','health':'/api/health','docs':'/docs'}
+
 @app.get('/api/health')
 def health():return {'status':'ok','service':'webmap-crawler'}
 

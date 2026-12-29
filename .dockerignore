@@ -14,3 +14,4 @@ backend/document_storage
 backend/**/test_*.py
 playwright-report
 .playwright-mcp
+.agents
