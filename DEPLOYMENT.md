@@ -16,7 +16,7 @@ Update after pulling new code with `docker compose up -d --build`.
 
 WebMap needs an always-on backend with a persistent disk, a headless browser and Tesseract, which most free web hosts (512 MB RAM, sleeping, no disk) cannot provide. Options:
 
-- **Hugging Face Spaces (Docker SDK, free CPU basic: 2 vCPU, 16 GB RAM)** + **Vercel (free frontend):** push to `main` with the `HF_TOKEN` GitHub Actions secret configured to auto-deploy the Docker backend (`Dockerfile`) to `https://<hf-username>-webmap-backend.hf.space`, and set `VITE_API_BASE_URL` on Vercel to `https://<hf-username>-webmap-backend.hf.space/api`.
+- **Render Free Tier (Docker Blueprint `render.yaml`)** + **Vercel (free frontend):** deploy the Docker backend from `render.yaml` on Render, then set `VITE_API_BASE_URL` on Vercel to `https://<your-render-service>.onrender.com/api`.
 - **Oracle Cloud Always Free VM** (ARM, up to 24 GB RAM, persistent disk): install Docker, clone the repository and run the same `docker compose` command. Put it behind a login or VPN (see below).
 - **Your own computer or a spare machine**, optionally exposed with a private tunnel such as Tailscale, for personal remote access.
 
