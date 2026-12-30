@@ -1,7 +1,7 @@
 import argparse
 import os
 from scrapy.crawler import CrawlerProcess
-from backend.app.config import USER_AGENT, REQUEST_DELAY, CONCURRENT_REQUESTS, REQUEST_TIMEOUT, MAX_RETRIES
+from backend.app.config import USER_AGENT, REQUEST_DELAY, CONCURRENT_REQUESTS, REQUEST_TIMEOUT, MAX_RETRIES, MEMUSAGE_LIMIT_MB
 from backend.app.crawler.spider import WebMapSpider, PublicHostMiddleware
 from backend.app.database import cloud_sync
 from backend.app.database.store import Store, timestamp
@@ -24,6 +24,9 @@ def run(crawl_id: str, database: str):
       'DOWNLOADER_MIDDLEWARES':{'backend.app.crawler.spider.PublicHostMiddleware':650},
       'DOWNLOAD_MAXSIZE':max(int(settings.get('maxPageBytes',2_000_000)),int(settings.get('maxDocumentBytes',25_000_000))),'LOG_LEVEL':'WARNING'
     })
+    if MEMUSAGE_LIMIT_MB>0:
+        # Stop the spider gracefully before the host OOM-kills the whole container.
+        process.settings.set('MEMUSAGE_ENABLED',True);process.settings.set('MEMUSAGE_LIMIT_MB',MEMUSAGE_LIMIT_MB);process.settings.set('MEMUSAGE_CHECK_INTERVAL_SECONDS',5)
     os.environ['WEBMAP_MAX_INTERACTIONS']=str(settings.get('maxInteractionCount',20))
     os.environ['WEBMAP_PAGE_LOAD_TIMEOUT_MS']=str(int(settings.get('maxPageLoadTime',12))*1000)
     os.environ['WEBMAP_DYNAMIC_WAIT_MS']=str(int(float(settings.get('dynamicWaitTime',1.5))*1000))

@@ -21,6 +21,19 @@ services:
         value: https://webmap-backend-0l1a.onrender.com
       - key: WEBMAP_CONCURRENT_REQUESTS
         value: "2"
+      # Low-memory guards for Render's 512 MB free plan
+      - key: WEBMAP_DISABLE_BROWSER
+        value: "1"
+      - key: WEBMAP_DISABLE_OCR
+        value: "1"
+      - key: WEBMAP_MAX_ACTIVE_CRAWLS
+        value: "1"
+      - key: WEBMAP_MAX_PAGES_CAP
+        value: "150"
+      - key: WEBMAP_MAX_DOCUMENT_BYTES_CAP
+        value: "10000000"
+      - key: WEBMAP_MEMUSAGE_LIMIT_MB
+        value: "330"
       - key: WEBMAP_AUTH_SECRET
         generateValue: true
       - key: GOOGLE_CLIENT_ID

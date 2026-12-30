@@ -42,6 +42,9 @@ class CrawlScheduler:
             command=subprocess.check_output(['ps','-p',str(pid),'-o','command='],text=True,timeout=2).strip()
             return 'backend.app.crawler.worker' in command and str(crawl_id) in command
         except (OSError,subprocess.SubprocessError):return False
+    def active_count(self):
+        with self.lock:
+            return sum(1 for proc in self.processes.values() if proc.poll() is None)
     def start(self,crawl_id):
         with self.lock:
             process=self.processes.get(crawl_id)

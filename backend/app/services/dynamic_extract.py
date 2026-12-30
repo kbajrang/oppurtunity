@@ -3,10 +3,11 @@ import json
 import subprocess
 import sys
 from lxml import html
+from backend.app.config import DISABLE_BROWSER
 
 
 def needs_browser(body:bytes,enabled:bool)->bool:
-    if not enabled:return False
+    if not enabled or DISABLE_BROWSER:return False
     sample=body[:2_000_000].decode('utf-8','ignore').lower()
     try:
         root=html.fromstring(body);visible_text=len(root.text_content())

@@ -16,6 +16,7 @@ from backend.app.database.store import Store
 from backend.app.config import document_storage_path
 from backend.app.crawler.scheduler import CrawlScheduler
 from backend.app.crawler.url_normalizer import normalize_url
+from backend.app.config import MAX_ACTIVE_CRAWLS, MAX_PAGES_CAP, MAX_DOCUMENT_BYTES_CAP, DISABLE_OCR, DISABLE_BROWSER
 import csv
 import io
 import os
@@ -178,6 +179,17 @@ def _project_or_404(project_id:int, user_id:int):
     if not row:raise HTTPException(404,'Research project not found.')
     return dict(row)
 
+def _guarded_options(payload:CrawlCreate)->dict:
+    """Apply host memory guards and reject new crawls while the host is already busy."""
+    if MAX_ACTIVE_CRAWLS>0 and scheduler.active_count()>=MAX_ACTIVE_CRAWLS:
+        raise HTTPException(429,'Another website is still being crawled. This free server can only run one crawl at a time; please wait for it to finish and try again.')
+    options=payload.model_dump(exclude={'url'})
+    if MAX_PAGES_CAP>0:options['maxPages']=min(options['maxPages'],MAX_PAGES_CAP)
+    if MAX_DOCUMENT_BYTES_CAP>0:options['maxDocumentBytes']=min(options['maxDocumentBytes'],MAX_DOCUMENT_BYTES_CAP)
+    if DISABLE_OCR:options['ocrEnabled']=False
+    if DISABLE_BROWSER:options['inspectJavaScript']=False
+    return options
+
 @app.get('/api/research/projects')
 def research_projects(request:Request):
     uid=_user_id(request)
@@ -234,8 +246,9 @@ def create_project_website(project_id:int,payload:CrawlCreate,request:Request):
     uid=_user_id(request);_project_or_404(project_id,uid)
     normalized=normalize_url(str(payload.url))
     if not normalized:raise HTTPException(422,'Only valid HTTP and HTTPS URLs are supported.')
+    options=_guarded_options(payload)
     domain=urlsplit(normalized).hostname or '';crawl_id=str(uuid4());now=datetime.now(timezone.utc).isoformat()
-    store.create_crawl(crawl_id,normalized,domain,payload.model_dump(exclude={'url'}),uid)
+    store.create_crawl(crawl_id,normalized,domain,options,uid)
     with store.connect() as db:db.execute('INSERT INTO research_project_crawls(project_id,crawl_id,added_at) VALUES(?,?,?)',(project_id,crawl_id,now))
     scheduler.start(crawl_id)
     return get_crawl_or_404(crawl_id)
@@ -427,7 +440,7 @@ def create_crawl(payload:CrawlCreate,request:Request=None):
     normalized=normalize_url(str(payload.url))
     if not normalized:raise HTTPException(422,'Only valid HTTP and HTTPS URLs are supported.')
     parts=urlsplit(normalized);domain=parts.hostname or ''
-    options=payload.model_dump(exclude={'url'})
+    options=_guarded_options(payload)
     uid=_user_id(request)
     crawl_id=str(uuid4());store.create_crawl(crawl_id,normalized,domain,options,uid);scheduler.start(crawl_id)
     return get_crawl_or_404(crawl_id,uid)
